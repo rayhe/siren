@@ -1,1 +1,32 @@
-{"description":"Open-source procedural Web Audio siren modeled on the Code 3 Z3S tone set","exports":{".":"./src/index.js","./engine":"./src/engine.js","./render":"./src/render.js","./tones":"./src/tones.js"},"keywords":["siren","web-audio","procedural-audio","z3s","emergency-vehicle"],"license":"MIT","main":"src/index.js","name":"siren-web-z3s","scripts":{"serve":"python3 -m http.server 8000","test":"node --test"},"type":"module","version":"1.0.0"}
+{
+  "name": "siren-web-z3s",
+  "version": "2.0.0",
+  "description": "Open-source web model of the Code 3 Z3S siren: ten measured tones synthesized live, with real control-head logic",
+  "keywords": [
+    "siren",
+    "web-audio",
+    "audio-worklet",
+    "procedural-audio",
+    "z3s",
+    "emergency-vehicle"
+  ],
+  "type": "module",
+  "license": "MIT",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./controller": "./src/controller.js",
+    "./engine": "./src/engine.js",
+    "./core": "./src/dsp/core.js",
+    "./tones": "./src/dsp/tones.js",
+    "./render": "./src/dsp/render.js"
+  },
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "serve": "node scripts/serve.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
