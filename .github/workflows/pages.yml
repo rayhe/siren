@@ -1,5 +1,6 @@
-# Publishes the site to GitHub Pages. There is no build step: the repository
-# root is the site. Enable it once under Settings > Pages > Source: GitHub Actions.
+# Publishes the site to GitHub Pages. There is no build step: the page, its
+# stylesheet and its modules are copied as they are. Enable it once under
+# Settings > Pages > Source: GitHub Actions.
 name: Pages
 
 on:
@@ -24,6 +25,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: npm test
       - name: Collect site files
         run: |
