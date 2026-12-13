@@ -1,0 +1,15 @@
+{
+  "name": "siren",
+  "version": "0.1.0",
+  "description": "An open-source web siren: synthesized emergency-vehicle siren tones and control-head logic in the browser.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

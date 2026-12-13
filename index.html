@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Siren control head</title>
+  <meta name="description" content="An open-source electronic siren for the browser: live-synthesized wail, yelp, hi-lo and air horn tones with real control-head logic.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=B612+Mono&family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="page">
+    <header class="masthead">
+      <h1 class="wordmark">Siren</h1>
+      <p class="lede">An electronic siren that runs in a browser tab. Every tone is synthesized as you press the key, and the control head follows the priority, horn-ring and park-kill rules of a real 200-watt unit.</p>
+    </header>
+
+    <main>
+      <section class="head" aria-label="Siren control head">
+        <div class="display" id="display">
+          <div class="display-top">
+            <div class="readout" aria-live="polite">
+              <p class="readout-eyebrow" id="readout-eyebrow">Ready</p>
+              <p class="readout-name" id="readout-name">Wail</p>
+              <p class="readout-spec" id="readout-spec">Press a tone key to start the sound.</p>
+            </div>
+            <ul class="chips" id="chips" aria-label="Status"></ul>
+          </div>
+          <div class="trace-wrap">
+            <canvas id="trace" aria-hidden="true"></canvas>
+            <div class="legend" id="legend" hidden>
+              <span><i class="swatch swatch-1"></i>Primary speaker</span>
+              <span><i class="swatch swatch-2"></i>Secondary speaker</span>
+            </div>
+            <div class="tip" id="trace-tip" hidden></div>
+          </div>
+        </div>
+
+        <div class="zones">
+          <fieldset class="zone">
+            <legend>Tones <span class="zone-hint">press to latch</span></legend>
+            <div class="keys">
+              <button type="button" class="key" id="key-wail" data-key="wail" aria-pressed="false">
+                <span class="lamp"></span><span class="key-legend">Wail</span>
+                <svg class="glyph" viewBox="0 0 96 26" aria-hidden="true"><path></path></svg><kbd>1</kbd>
+              </button>
+              <button type="button" class="key" id="key-yelp" data-key="yelp" aria-pressed="false">
+                <span class="lamp"></span><span class="key-legend">Yelp</span>
+                <svg class="glyph" viewBox="0 0 96 26" aria-hidden="true"><path></path></svg><kbd>2</kbd>
+              </button>
+              <button type="button" class="key" id="key-hilo" data-key="hilo" aria-pressed="false">
+                <span class="lamp"></span><span class="key-legend">Hi-Lo</span>
+                <svg class="glyph" viewBox="0 0 96 26" aria-hidden="true"><path></path></svg><kbd>3</kbd>
+              </button>
+              <button type="button" class="key" id="key-hyper" data-key="hyper" aria-pressed="false">
+                <span class="lamp"></span><span class="key-legend">Hyper</span>
+                <svg class="glyph" viewBox="0 0 96 26" aria-hidden="true"><path></path></svg><kbd>4</kbd>
+              </button>
+            </div>
+          </fieldset>
+
+          <fieldset class="zone">
+            <legend>Hold <span class="zone-hint">sounds while pressed</span></legend>
+            <div class="keys">
+              <button type="button" class="key key-hold" id="hold-manual" data-hold="manual" aria-pressed="false">
+                <span class="lamp"></span><span class="key-legend">Manual</span>
+                <span class="key-sub">climbs, then coasts</span><kbd>M</kbd>
+              </button>
+              <button type="button" class="key key-hold" id="hold-airhorn" data-hold="airhorn" aria-pressed="false">
+                <span class="lamp"></span><span class="key-legend">Air horn</span>
+                <span class="key-sub">overrides tones</span><kbd>H</kbd>
+              </button>
+              <button type="button" class="key key-hold" id="hold-horn" data-hold="horn" aria-pressed="false">
+                <span class="lamp"></span><span class="key-legend">Horn ring</span>
+                <span class="key-sub" id="horn-sub">Hit-N-Go, 8 s</span><kbd>R</kbd>
+              </button>
+              <button type="button" class="key key-hold key-talk" id="hold-ptt" data-hold="ptt" aria-pressed="false">
+                <span class="lamp"></span><span class="key-legend">Talk</span>
+                <span class="key-sub">PA microphone</span><kbd>T</kbd>
+              </button>
+            </div>
+          </fieldset>
+
+          <fieldset class="zone zone-inputs">
+            <legend>Vehicle <span class="zone-hint">wired inputs</span></legend>
+            <label class="switch"><input type="checkbox" role="switch" id="opt-park"><span class="track"></span><span class="switch-text">Park <small>tones go to standby</small></span></label>
+            <label class="switch"><input type="checkbox" role="switch" id="opt-handsFree"><span class="track"></span><span class="switch-text">Hands-free <small>horn ring scrolls from silence</small></span></label>
+            <label class="switch"><input type="checkbox" role="switch" id="opt-dual"><span class="track"></span><span class="switch-text">Dual tone <small>second amplifier and speaker</small></span></label>
+            <label class="switch"><input type="checkbox" role="switch" id="opt-alarm"><span class="track"></span><span class="switch-text">Alarm input <small>chirps over the tones</small></span></label>
+            <div class="radio-row">
+              <label class="switch"><input type="checkbox" role="switch" id="opt-rrb" disabled><span class="track"></span><span class="switch-text">Radio rebroadcast <small id="radio-name">load an audio file first</small></span></label>
+              <label class="file-button" for="radio-file">Load audio</label>
+              <input type="file" id="radio-file" accept="audio/*" class="visually-hidden">
+            </div>
+            <div class="segmented" role="radiogroup" aria-labelledby="horn-mode-label">
+              <span class="segmented-label" id="horn-mode-label">Horn ring does</span>
+              <label><input type="radio" name="hornMode" id="horn-hitngo" value="hitngo" checked><span>Hit-N-Go</span></label>
+              <label><input type="radio" name="hornMode" id="horn-scroll" value="scroll"><span>Scroll</span></label>
+              <label><input type="radio" name="hornMode" id="horn-scrollOff" value="scrollOff"><span>Scroll + off</span></label>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="outputs">
+          <label class="volume" for="volume">
+            <span>Volume</span>
+            <input type="range" id="volume" min="0" max="100" step="1" value="35">
+            <output id="volume-out" for="volume">35%</output>
+          </label>
+          <label class="switch switch-inline"><input type="checkbox" role="switch" id="opt-speaker" checked><span class="track"></span><span class="switch-text">Horn speaker model</span></label>
+          <label class="switch switch-inline"><input type="checkbox" role="switch" id="opt-split"><span class="track"></span><span class="switch-text">Split left / right</span></label>
+          <button type="button" class="plain-button" id="all-off">All off <kbd>Esc</kbd></button>
+        </div>
+        <p class="caution">Sirens are piercing by design. Start quiet, and keep headphones off until you know the level.</p>
+      </section>
+
+      <div class="bench">
+        <section class="panel lab" aria-labelledby="lab-title">
+          <header class="panel-head">
+            <h2 id="lab-title">Tone lab</h2>
+            <p>Each tone is a handful of numbers. Change them and the key that uses the tone changes with it.</p>
+          </header>
+          <div class="tone-picker" id="tone-picker" role="radiogroup" aria-label="Tone to edit"></div>
+          <div class="lab-body">
+            <div class="display display-lab">
+              <div class="trace-wrap">
+                <canvas id="lab-plot" aria-hidden="true"></canvas>
+                <div class="tip" id="lab-tip" hidden></div>
+              </div>
+            </div>
+            <p class="lab-spec" id="lab-spec"></p>
+            <div class="params" id="lab-params"></div>
+            <div class="lab-actions">
+              <button type="button" class="action" id="lab-hear">Hold to hear</button>
+              <button type="button" class="action" id="lab-wav">Download WAV</button>
+              <button type="button" class="plain-button" id="lab-reset">Reset this tone</button>
+            </div>
+            <p class="lab-note" id="lab-note" role="status"></p>
+          </div>
+        </section>
+
+        <div class="side">
+          <section class="panel" aria-labelledby="ladder-title">
+            <header class="panel-head">
+              <h2 id="ladder-title">Who wins</h2>
+              <p>Several things can ask for the speaker at once. The highest rung that is asking gets it.</p>
+            </header>
+            <ol class="ladder" id="ladder">
+              <li data-rung="pa"><span class="rung-name">PA microphone</span><span class="rung-state"></span></li>
+              <li data-rung="rrb"><span class="rung-name">Radio rebroadcast</span><span class="rung-state"></span></li>
+              <li data-rung="airhorn"><span class="rung-name">Air horn</span><span class="rung-state"></span></li>
+              <li data-rung="alarm"><span class="rung-name">Alarm</span><span class="rung-state"></span></li>
+              <li data-rung="manual"><span class="rung-name">Manual</span><span class="rung-state"></span></li>
+              <li data-rung="tone"><span class="rung-name">Tone keys</span><span class="rung-state"></span></li>
+            </ol>
+          </section>
+
+          <section class="panel" aria-labelledby="keys-title">
+            <header class="panel-head">
+              <h2 id="keys-title">Key programming</h2>
+              <p>Which tone each key plays, and what Hit-N-Go swaps it for. The secondary speaker needs Dual tone.</p>
+            </header>
+            <div class="table-scroll">
+              <table class="assign" id="assign">
+                <thead>
+                  <tr><th scope="col">Key</th><th scope="col">Speaker</th><th scope="col">Plays</th><th scope="col">Hit-N-Go</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <button type="button" class="plain-button" id="keys-reset">Reset key programming</button>
+          </section>
+        </div>
+      </div>
+
+      <section class="notes" aria-labelledby="notes-title">
+        <h2 id="notes-title">What this models</h2>
+        <div class="notes-grid">
+          <div>
+            <h3>The sound</h3>
+            <p>A siren amplifier drives its speaker with a square wave whose pitch is swept by a slow control signal. The oscillator here is band-limited and never restarts its phase, so changing tone cannot click. The speaker model is a horn driver: no bass, a peak between 1 and 3 kHz, gentle saturation.</p>
+          </div>
+          <div>
+            <h3>The logic</h3>
+            <p>Horn ring only reaches the siren while a tone is live. Hit-N-Go swaps the tone for eight seconds. Park puts tones in standby, and they stay there until you press the blinking key. Holding Talk for 30 seconds locks the microphone out until you let go.</p>
+          </div>
+          <div>
+            <h3>The limits</h3>
+            <p>This is a simulator for learning, sound design and testing. It is not a warning device and is not certified to any siren standard. The tones are original approximations, not recordings or copies of any manufacturer's product. Do not use siren sounds on public roads.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>Open source under the MIT license. Not affiliated with any siren manufacturer.</p>
+    </footer>
+  </div>
+
+  <script type="module">
+    import { start } from './src/ui.js';
+    start();
+  </script>
+</body>
+</html>
