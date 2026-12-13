@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { Channel } from '../src/dsp/channel.js';
+import { Channel, LOW_DIVIDE } from '../src/dsp/channel.js';
 import { SirenCore, BLOCK } from '../src/dsp/core.js';
 import { Speaker, SPEAKER_CEILING } from '../src/dsp/speaker.js';
-import { renderTone, encodeWav } from '../src/dsp/render.js';
-import { DEFAULT_TONES, TONE_ORDER, cyclePeriod } from '../src/dsp/tones.js';
+import { passBy, passOptions, SPEED_OF_SOUND } from '../src/dsp/passby.js';
+import { renderTone, renderPassBy, encodeWav } from '../src/dsp/render.js';
+import { DEFAULT_TONES, TONE_ORDER, cyclePeriod, manualFreq, hornPeriod } from '../src/dsp/tones.js';
 import { estimateFrequency, rms, peak } from './helpers.js';
 
 const SR = 48000;
@@ -32,10 +33,11 @@ test('a silent channel outputs exact silence', () => {
 test('hi-lo plays its two pitches', () => {
   const ch = new Channel(SR);
   ch.setBase(T.hilo1);
-  const out = run(ch, 1);
-  // First half second is the high tone, second half the low tone.
-  const hi = estimateFrequency(out.subarray(seconds(0.05), seconds(0.45)), SR);
-  const lo = estimateFrequency(out.subarray(seconds(0.55), seconds(0.95)), SR);
+  const half = cyclePeriod(T.hilo1) / 2;
+  const out = run(ch, half * 2);
+  // The first half of the cycle is the high tone, the second half the low tone.
+  const hi = estimateFrequency(out.subarray(seconds(0.05), seconds(half - 0.05)), SR);
+  const lo = estimateFrequency(out.subarray(seconds(half + 0.05), seconds(half * 2 - 0.05)), SR);
   assert.ok(Math.abs(hi - T.hilo1.hi) < 2, `high tone measured ${hi}`);
   assert.ok(Math.abs(lo - T.hilo1.lo) < 2, `low tone measured ${lo}`);
 });
@@ -144,6 +146,91 @@ test('manual pressed over a live tone starts from that pitch', () => {
   assert.ok(Math.abs(ch.freq - T.hilo1.hi) < 30, `started at ${ch.freq}`);
 });
 
+test('the manual ramp follows the measured gesture', () => {
+  // The audio thread integrates the ramp; manualFreq() is its closed form.
+  const ch = new Channel(SR);
+  ch.setManual(T.manual, true);
+  run(ch, 0.48);
+  assert.ok(Math.abs(ch.freq - manualFreq(T.manual, 0.48, 0.48)) < 2, `after 0.48 s: ${ch.freq}`);
+  ch.setManual(null, false);
+  run(ch, 0.5);
+  assert.ok(Math.abs(ch.freq - manualFreq(T.manual, 0.48, 0.98)) < 2, `0.5 s into the coast: ${ch.freq}`);
+});
+
+test('a manual coast hands back at the bottom of the base tone, not below it', () => {
+  const ch = new Channel(SR);
+  ch.setBase(T.wail);
+  run(ch, 0.5);
+  ch.setManual(T.manual, true);
+  run(ch, 0.3);
+  ch.setManual(null, false);
+  let lowest = Infinity;
+  for (let i = 0; i < 400 && ch.manualActive; i++) {
+    run(ch, 0.01);
+    if (ch.manualActive) lowest = Math.min(lowest, ch.freq);
+  }
+  assert.equal(ch.manualActive, false);
+  assert.ok(lowest >= T.wail.lo - 5, `coasted down to ${lowest}`);
+  assert.equal(ch.source, 'base');
+  assert.ok(Math.abs(ch.freq - T.wail.lo) < 15, `resumed at ${ch.freq}`);
+});
+
+test('air horn repeats its four-pitch round trip', () => {
+  const ch = new Channel(SR);
+  ch.setOverride(T.airhorn);
+  const out = run(ch, 1);
+  // Sixteen cycles per round trip, whatever the pitches in it.
+  const cycles = T.airhorn.halves.reduce((a, b) => a + b, 0) / 2;
+  const measured = estimateFrequency(out.subarray(seconds(0.1)), SR);
+  assert.ok(Math.abs(measured - cycles / hornPeriod(T.airhorn)) < 2, `average pitch ${measured}`);
+  // One round trip later the wave is the same again.
+  const lag = hornPeriod(T.airhorn) * SR;
+  let diff = 0;
+  let count = 0;
+  for (let i = seconds(0.2); i < seconds(0.8); i++) {
+    const j = i + lag * 10; // ten round trips land within a fraction of a sample
+    const a = Math.floor(j);
+    const later = out[a] + (out[a + 1] - out[a]) * (j - a);
+    diff += Math.abs(out[i] - later);
+    count++;
+  }
+  assert.ok(diff / count < 0.12, `mean difference ${diff / count}`);
+});
+
+test('the low voice plays the same pattern an octave down, on its own output', () => {
+  const plain = new Channel(SR);
+  plain.setBase(T.hilo1);
+  const dry = run(plain, 0.4);
+
+  const ch = new Channel(SR);
+  ch.low = true;
+  ch.setBase(T.hilo1);
+  const out = new Float32Array(seconds(0.4));
+  const low = new Float32Array(seconds(0.4));
+  ch.process(out, 0, out.length, low);
+
+  assert.deepEqual(out, dry, 'the main voice is untouched');
+  const f = estimateFrequency(low.subarray(seconds(0.05)), SR);
+  assert.ok(Math.abs(f - T.hilo1.hi / LOW_DIVIDE) < 1, `low voice at ${f} Hz`);
+  assert.equal(LOW_DIVIDE, 2);
+
+  const horn = new Channel(SR);
+  horn.low = true;
+  horn.setOverride(T.airhorn);
+  horn.process(out, 0, out.length, low);
+  assert.equal(peak(low), 0, 'the horn has no low voice');
+});
+
+test('pitch shifts what is heard but not what the amplifier reports', () => {
+  const ch = new Channel(SR);
+  ch.pitch = 1.05;
+  ch.setBase(T.hilo1);
+  const out = run(ch, 0.4);
+  const heard = estimateFrequency(out.subarray(seconds(0.05)), SR);
+  assert.ok(Math.abs(heard - T.hilo1.hi * 1.05) < 2, `heard ${heard}`);
+  assert.equal(ch.freq, T.hilo1.hi);
+});
+
 test('a muted channel is silent but keeps time', () => {
   const ch = new Channel(SR);
   ch.setBase(T.wail);
@@ -161,6 +248,25 @@ test('speaker model rejects lows, favours 1-3 kHz and never exceeds its ceiling'
   let max = 0;
   for (let i = 0; i < SR / 10; i++) max = Math.max(max, Math.abs(spk.process(i % 40 < 20 ? 50 : -50)));
   assert.ok(max <= SPEAKER_CEILING + 1e-9);
+});
+
+test('speaker drive adds edge without adding much level', () => {
+  const level = (drive) => {
+    const core = new SirenCore(SR);
+    core.apply({ volume: 1, drive, base: [T.hilo1, null] });
+    core.volumeNow = 1;
+    const l = new Float32Array(seconds(0.4));
+    core.process(l, new Float32Array(l.length), l.length);
+    const tail = l.subarray(seconds(0.1));
+    return { rms: rms(tail), peak: peak(tail), crest: peak(tail) / rms(tail) };
+  };
+  const clean = level(0);
+  const normal = level(0.25);
+  const hard = level(1);
+  assert.ok(hard.crest < normal.crest && normal.crest < clean.crest, 'more drive squares the wave off');
+  assert.ok(hard.peak <= SPEAKER_CEILING + 1e-9 && clean.peak <= SPEAKER_CEILING + 1e-9);
+  const db = 20 * Math.log10(hard.rms / clean.rms);
+  assert.ok(Math.abs(db) < 6, `full drive is ${db.toFixed(1)} dB from clean`);
 });
 
 test('core: volume scales output and the result never clips', () => {
@@ -259,6 +365,140 @@ test('core: telemetry reports one pitch per block', () => {
   assert.equal(t.f1[39], 0);
   assert.equal(core.drainTelemetry().f0.length, 0, 'drained');
   assert.equal(core.telemetryRate, SR / BLOCK);
+});
+
+test('core: the low voice adds energy below the horn and keeps the peak in check', () => {
+  const render = (low) => {
+    const core = new SirenCore(SR);
+    core.apply({ volume: 1, low, base: [T.hilo1, null] });
+    core.volumeNow = 1;
+    const l = new Float32Array(seconds(0.5));
+    const r = new Float32Array(l.length);
+    core.process(l, r, l.length);
+    return { l, r };
+  };
+  // Energy at one frequency (Goertzel).
+  const at = (x, f) => {
+    const w = (2 * Math.PI * f) / SR;
+    let s1 = 0;
+    let s2 = 0;
+    for (let i = seconds(0.1); i < x.length; i++) {
+      const s0 = x[i] + 2 * Math.cos(w) * s1 - s2;
+      s2 = s1;
+      s1 = s0;
+    }
+    return Math.sqrt(s1 * s1 + s2 * s2 - 2 * Math.cos(w) * s1 * s2);
+  };
+  const off = render(false);
+  const on = render(true);
+  const lowF = T.hilo1.hi / LOW_DIVIDE;
+  assert.ok(at(on.l, lowF) > 50 * at(off.l, lowF), 'low fundamental appears');
+  assert.ok(peak(on.l) <= SPEAKER_CEILING + 0.02, `peak ${peak(on.l)}`);
+  assert.deepEqual(on.l, on.r, 'woofers sit in the middle');
+});
+
+test('core: street echo leaves a tail; without it a stop is silent at once', () => {
+  const tailAfterStop = (echo) => {
+    const core = new SirenCore(SR);
+    core.apply({ volume: 1, echo, base: [T.yelp, null] });
+    core.volumeNow = 1;
+    const l = new Float32Array(seconds(0.5));
+    const r = new Float32Array(l.length);
+    core.process(l, r, l.length);
+    core.apply({ base: [null, null] });
+    const tl = new Float32Array(seconds(0.3));
+    const tr = new Float32Array(tl.length);
+    core.process(tl, tr, tl.length);
+    return { tl, tr, l, r };
+  };
+  const dry = tailAfterStop(false);
+  assert.ok(peak(dry.tl, seconds(0.06)) < 1e-6, 'only the filters ringing down');
+  const wet = tailAfterStop(true);
+  assert.ok(rms(wet.tl, seconds(0.06), seconds(0.16)) > 0.005, 'reflections ring on');
+  assert.ok(peak(wet.l) < 1 && peak(wet.r) < 1);
+  assert.notDeepEqual(wet.l, wet.r, 'reflections differ between the ears');
+});
+
+test('passBy: pitch drops through the pass, level peaks at the closest point', () => {
+  const o = passOptions({ speed: 30, distance: 5, seconds: 10 });
+  const start = passBy(0, o);
+  const mid = passBy(5, o);
+  const end = passBy(10, o);
+  // Far away the full speed is along the line of sight.
+  assert.ok(Math.abs(start.pitch - SPEED_OF_SOUND / (SPEED_OF_SOUND - 30)) < 0.001, `approach ${start.pitch}`);
+  assert.ok(Math.abs(end.pitch - SPEED_OF_SOUND / (SPEED_OF_SOUND + 30)) < 0.001, `recede ${end.pitch}`);
+  assert.equal(mid.pitch, 1);
+  assert.equal(mid.gain, 1);
+  assert.ok(start.gain < 0.05 && end.gain < 0.05);
+  assert.ok(start.pan < -0.99 && Math.abs(mid.pan) < 1e-12 && end.pan > 0.99);
+  for (let t = 0.1; t <= 10; t += 0.1) assert.ok(passBy(t, o).pitch < passBy(t - 0.1, o).pitch, 'pitch only falls');
+
+  const safe = passOptions({ speed: 1e9, distance: -3, seconds: 'x' });
+  assert.ok(safe.speed < SPEED_OF_SOUND / 2 && safe.distance >= 1 && safe.seconds === 9);
+});
+
+test('core: a drive-by bends the pitch, swings left to right, then lets go', () => {
+  const steady = { ...T.hilo1, cpm: 4 }; // stays on its high pitch for the whole test
+  const core = new SirenCore(SR);
+  core.apply({ volume: 1, base: [steady, null] });
+  core.volumeNow = 1;
+  const settle = new Float32Array(seconds(0.3));
+  core.process(settle, new Float32Array(settle.length), settle.length);
+
+  core.apply({ pass: { speed: 30, distance: 5, seconds: 4 } });
+  const l = new Float32Array(seconds(4));
+  const r = new Float32Array(l.length);
+  core.process(l, r, l.length);
+  assert.equal(core.passProgress, -1, 'finished');
+
+  const window = (from) => [seconds(from), seconds(from + 0.2)];
+  const early = estimateFrequency(l.subarray(...window(0.3)), SR);
+  const late = estimateFrequency(r.subarray(...window(3.6)), SR);
+  assert.ok(early > steady.hi * 1.06, `approaching: ${early}`);
+  assert.ok(late < steady.hi * 0.94 && late > steady.hi * 0.9, `receding: ${late}`);
+  assert.ok(rms(l, ...window(0.5)) > 2 * rms(r, ...window(0.5)), 'starts on the left');
+  assert.ok(rms(r, ...window(3.3)) > 2 * rms(l, ...window(3.3)), 'ends on the right');
+  assert.ok(rms(l, ...window(1.9)) > 5 * rms(l, ...window(0.2)), 'loudest in the middle');
+
+  // Afterwards level, balance and pitch come back.
+  const after = new Float32Array(seconds(1.5));
+  const afterR = new Float32Array(after.length);
+  core.process(after, afterR, after.length);
+  assert.equal(core.passPitch, 1);
+  assert.equal(core.passGain, 1);
+  assert.deepEqual(after.subarray(seconds(1.2)), afterR.subarray(seconds(1.2)));
+
+  core.apply({ pass: { seconds: 5 } });
+  core.process(settle, new Float32Array(settle.length), settle.length);
+  assert.ok(core.passProgress > 0 && core.passProgress < 0.1);
+  core.apply({ pass: null });
+  assert.equal(core.passProgress, -1, 'can be cancelled');
+});
+
+test('render: a drive-by is stereo, bounded and moves left to right', () => {
+  const { left, right, seconds: length, sampleRate } = renderPassBy(T.yelp, { seconds: 3, speed: 25 });
+  assert.equal(sampleRate, SR);
+  assert.equal(left.length, seconds(3));
+  assert.equal(right.length, left.length);
+  assert.equal(length, 3);
+  assert.ok(left.every(Number.isFinite) && right.every(Number.isFinite));
+  assert.ok(Math.abs(Math.max(peak(left), peak(right)) - 0.89) < 1e-3);
+  assert.ok(rms(left, 0, seconds(1)) > rms(right, 0, seconds(1)));
+  assert.ok(rms(right, seconds(2)) > rms(left, seconds(2)));
+  assert.ok(Math.abs(left[0]) < 1e-3 && Math.abs(right[right.length - 1]) < 1e-3);
+  for (const id of ['airhorn', 'manual', 'alarm']) {
+    const out = renderPassBy(T[id], { seconds: 2 });
+    assert.ok(rms(out.left) > 0.001, `${id} renders`);
+  }
+});
+
+test('render: sound switches reach the renderer', () => {
+  const plain = renderTone(T.yelp, { cycles: 2, minSeconds: 0 });
+  const low = renderTone(T.yelp, { cycles: 2, minSeconds: 0, low: true });
+  const raw = renderTone(T.yelp, { cycles: 2, minSeconds: 0, speaker: false });
+  assert.notDeepEqual(low.samples, plain.samples);
+  assert.notDeepEqual(raw.samples, plain.samples);
+  assert.ok(low.samples.every(Number.isFinite));
 });
 
 test('render: repeating tones come back as seamless loops', () => {

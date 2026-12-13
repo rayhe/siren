@@ -1,44 +1,87 @@
-# siren
+# Siren — Web Z3S
 
-An electronic siren that runs in a browser tab.
+An open-source web model of the **Code 3 Z3S Matrix siren**: its ten tones,
+synthesized live in the browser, and a control head that follows the real
+unit's rules.
 
-Every tone is synthesized live with the Web Audio API, and the on-screen control
-head follows the same rules as a real 100/200-watt siren amplifier: tone
-priority, horn-ring Hit-N-Go and Scroll, hands-free, park kill and standby,
-press-and-hold manual wail, air horn override, a PA microphone with lockout,
-and a second amplifier for dual tone.
+**Live demo:** https://rayhe.github.io/siren/
 
-No build step, no dependencies, no audio files.
+- **Measured, not sampled.** Each tone is a handful of numbers fitted to the
+  pitch of the maker's public sample clip ([how, and how well](docs/measurements.md)).
+  There are no audio files in this repository; an oscillator makes every sound.
+- **Real control-head logic.** Tone priority, horn-ring Hit-N-Go and Scroll,
+  hands-free, park kill and standby, alert levels, press-and-hold manual wail,
+  air horn override, a PA microphone with lockout, and a second amplifier for
+  dual tone.
+- **No build step, no dependencies.** Plain ES modules. The DSP core and the
+  controller also run in Node.
 
-> **This is a simulator**, for learning, sound design, games, training material
-> and testing. It is not a warning device and is not certified to any siren
-> standard. Do not play siren sounds on public roads.
+> **This is a simulator**, for learning, sound design, games, film, training
+> material and testing. It is not a warning device and is not certified to any
+> siren standard. Do not use it to impersonate an emergency vehicle or to clear
+> traffic. Sirens are painful at high volume: start quietly, especially with
+> headphones.
 
 ## Run it
+
+```bash
+git clone https://github.com/rayhe/siren.git
+```
+
+```bash
+cd siren
+```
 
 ```bash
 npm start
 ```
 
-Then open <http://localhost:8080>. (`npm start` is a tiny static file
-server; any static server pointed at the repository root works just as well.
-Opening `index.html` straight from disk does not, because browsers refuse to
-load ES modules and audio worklets from `file://`.)
+Then open <http://localhost:8080>. `npm start` is a tiny static file server;
+any static server pointed at the repository root works as well. Opening
+`index.html` straight from disk does not, because browsers refuse to load ES
+modules and audio worklets from `file://`.
 
-To host it, serve `index.html`, `css/` and `src/` as static files. The included
-`.github/workflows/pages.yml` publishes exactly that to GitHub Pages once Pages
-is set to "GitHub Actions" in the repository settings.
+To host it, serve `index.html`, `css/` and `src/` as static files.
+`.github/workflows/pages.yml` runs the tests and publishes exactly that to
+GitHub Pages on every push to `main`.
+
+## Tones
+
+| Tone | Pitch | Rate | Shape |
+| --- | --- | --- | --- |
+| Wail | 590–1660 Hz | 12.8 cycles/min | rises for 42% of the cycle |
+| Yelp | 590–1665 Hz | 197 cycles/min | rises for 51% |
+| Hyper-Yelp 1 | 560–1700 Hz | 394 cycles/min | rises for 52.5% |
+| Hyper-Yelp 2 | 580–1685 Hz | 263.5 cycles/min | rises for 52% |
+| Hi-Lo 1 | 843 / 1265 Hz | 49.4 cycles/min | two-tone, high first |
+| Hi-Lo 2 | 721 / 1010 Hz | 40.8 cycles/min | two-tone, high first |
+| Hyper-Lo 1 | 841 / 1261 Hz | 98.5 cycles/min | two-tone, high first |
+| Hyper-Lo 2 | 723 / 1012 Hz | 81.8 cycles/min | two-tone, high first |
+| Manual Wail | 500–1660 Hz | 1.75 s up, 2.9 s down | press and hold |
+| Air Horn | 846, 632, 1676, 1266 Hz | 68 round trips a second | one square wave stepping through four pitches |
+| Low Yelp | 500–1000 Hz | 197 cycles/min | this project's own |
+| Alarm Chirp | 1900–2500 Hz | 3 chirps, once a second | this project's own |
+
+The first ten are the tone list on Code 3's Z3S product page. Their numbers
+come from pitch-tracking the sample clips published there: the sweeps rise
+like a charging capacitor and fall in a nearly straight line, and the fits
+reproduce the measured pitch tracks to within 0.1% for the two-tone patterns,
+0.4% for Wail and under 2% for the fast sweeps.
+[docs/measurements.md](docs/measurements.md) has the method, the per-tone
+results and the limits, and `tools/measure.mjs` repeats the measurement on any
+recording.
+
+This is an independent approximation. It is not firmware, not a bit-exact
+clone, and not a measurement of a physical unit on a bench.
 
 ## What is in it
 
-**Tones.** Wail, Yelp, Hi-Lo 1 and 2, Hyper-Yelp 1 and 2, Hyper-Lo 1 and 2,
-Low Yelp, Manual Wail, Air Horn and an Alarm Chirp.
-
-**Control-head logic.**
+**Control head.**
 
 | Feature | Behaviour |
 | --- | --- |
-| Priority | PA microphone > radio rebroadcast > air horn > alarm > manual > tone keys. The page shows who currently has the speaker and who is being overridden. |
+| Alert levels | The slide switch: 0 off, 1 lights, 2 lights and Wail, 3 lights and Yelp. Tone keys work at any level. (On the real unit what each level switches on is configurable; this mapping is the project's choice.) |
+| Priority | PA microphone > radio rebroadcast > air horn > alarm > manual > tone keys. The page shows who has the speaker and who is being overridden. |
 | Manual | Hold: the pitch climbs to the top and stays. Release: it coasts down and hands back to the tone that was playing. Press again mid-coast and it climbs from where it is. |
 | Horn ring | The steering-wheel horn button. It only reaches the siren while a tone is live; otherwise the vehicle horn sounds. |
 | Hit-N-Go | A horn-ring press swaps the live tone for its alternate for 8 seconds. |
@@ -50,13 +93,27 @@ Low Yelp, Manual Wail, Air Horn and an Alarm Chirp.
 | Dual tone | A second amplifier plays the key's secondary tone. Mix both to mono, or split primary left and secondary right. |
 | Key programming | Choose the primary, secondary and Hit-N-Go tones of every key. |
 
-**Tone lab.** Every tone is a handful of numbers (low pitch, high pitch, rate,
-rise share, curve, waveform). Edit them and hear the change immediately, see
-the pitch signature, and download the result as a WAV. Repeating tones are
-exported as seamless loops.
+**Sound.**
+
+| Control | What it does |
+| --- | --- |
+| Horn speaker | A compression-driver model: no bass, a peak between 1 and 3 kHz, gentle saturation. Switch it off to hear the raw amplifier output. |
+| Drive | How hard the speaker is pushed, from nearly clean to squared-off. |
+| Low-frequency voice | Adds the same pattern an octave down through a separate woofer path, like the half-frequency mode of a low-frequency add-on amplifier. |
+| Street echo | A few slap-back reflections, as off building fronts. |
+| Drive-by | Nine seconds of the siren passing you at 30, 50 or 75 mph: Doppler shift, distance fall-off and left-to-right movement. |
 
 **Display.** A live pitch trace of what each speaker is playing, on a log
-frequency axis.
+frequency axis. During a drive-by it shows the pitch you hear, so you can
+watch the Doppler drop.
+
+**Tone lab.** Edit any tone's numbers and hear the change immediately, see its
+pitch signature, and download the result as a WAV. Repeating tones export as
+seamless loops.
+
+**Lightbar.** Lights at alert level 1 and up: two flashes a second on a small
+strip, with a faint wash on the page. With "reduce motion" set, the lights are
+steady.
 
 ### Keyboard
 
@@ -67,7 +124,63 @@ frequency axis.
 | `H` (hold) | Air horn |
 | `R` | Horn ring |
 | `T` (hold) | Talk (PA microphone) |
-| `Esc` | All tones off |
+| `Esc` | Everything off |
+
+## Use it as a library
+
+```js
+import { Siren } from './src/index.js';
+
+const siren = new Siren();
+
+// Browsers only start audio from a click, tap or key press.
+button.addEventListener('click', async () => {
+  await siren.start();
+  siren.tap('wail');                      // latch the Wail key
+  siren.setSound({ volume: 0.2, low: true });
+  siren.hold('airhorn');                  // overrides the tone while held
+  siren.release('airhorn');
+  siren.driveBy({ speed: 22 });           // metres per second
+});
+```
+
+The DSP core has no Web Audio calls, so tones render anywhere:
+
+```js
+import { renderTone, renderPassBy, encodeWav, DEFAULT_TONES } from './src/index.js';
+import { writeFile } from 'node:fs/promises';
+
+// A seamless yelp loop, straight from Node.
+const yelp = renderTone(DEFAULT_TONES.yelp);
+await writeFile('yelp.wav', Buffer.from(encodeWav([yelp.samples], yelp.sampleRate)));
+
+// A stereo drive-by.
+const pass = renderPassBy(DEFAULT_TONES.wail, { speed: 22, seconds: 9 });
+await writeFile('drive-by.wav', Buffer.from(encodeWav([pass.left, pass.right], pass.sampleRate)));
+```
+
+The control-head rules alone, with no audio and no DOM:
+
+```js
+import { SirenController } from './src/index.js';
+
+const controller = new SirenController({ onChange: (view) => console.log(view.sounding) });
+controller.pressKey('wail');   // -> 'tone'
+controller.press('airhorn');   // -> 'airhorn' (wail is overridden, not cancelled)
+controller.release('airhorn'); // -> 'tone'
+```
+
+### Coming from 1.0
+
+Version 2 replaced the engine, so the 1.0 calls changed:
+
+| 1.0 | 2.0 |
+| --- | --- |
+| `new SirenEngine({ volume })` then `start('wail')`, `setTone('yelp')` | `new Siren()`, `start()`, then `tap('wail')` or `controller.pressKey(...)` |
+| `setManualHeld(true)` | `hold('manual')` / `release('manual')` |
+| `setOptions({ dualTone, banshee, doppler, drive })` | `controller.set('dual', true)`, `setSound({ low, drive })`, `driveBy()` |
+| `renderToneWav('hyperYelp1', { seconds })` returning a Blob | `renderTone(DEFAULT_TONES.hyperyelp1)` returning samples, then `encodeWav()` |
+| Tone ids `hyperYelp1`, `hiLo1`, `manualWail`, `airHorn` | `hyperyelp1`, `hilo1`, `manual`, `airhorn` |
 
 ## How it works
 
@@ -83,71 +196,24 @@ frequency axis.
             v
   SirenCore (AudioWorklet) src/dsp/core.js     pure DSP, no Web Audio calls
      |- Channel x2         src/dsp/channel.js  phase-continuous oscillator
-     |- Speaker x2         src/dsp/speaker.js  horn-driver model
+     |- Speaker x2         src/dsp/speaker.js  horn-driver model, woofer path
+     |- Echo, drive-by     src/dsp/echo.js, src/dsp/passby.js
      '- tones              src/dsp/tones.js    tone = data + toneFreq(tone, t)
 ```
 
 - **The sound.** A siren amplifier drives its speaker with a square wave whose
-  pitch is swept by a slow control signal. `Channel` is a band-limited
+  pitch is moved by a slow control signal. `Channel` is a band-limited
   (polyBLEP) pulse oscillator that never resets its phase when the tone
-  changes, so switching tones cannot click. Sweeps are interpolated in pitch
-  and shaped like a charging capacitor, which is how an analog siren's control
-  voltage moves.
-- **The speaker.** `Speaker` models a compression driver on a re-entrant horn:
-  a 4th-order high-pass near 380 Hz, peaks around 1.5 kHz and 3 kHz, a steep
-  roll-off above 5 kHz and gentle saturation. Switch it off to hear the raw
-  amplifier output.
-- **One core, four hosts.** `SirenCore` is plain JavaScript with no Web Audio
-  calls. The same code runs in the AudioWorklet, in a ScriptProcessor fallback
-  for browsers without worklets, in the offline WAV renderer, and in Node for
-  the tests.
-- **The logic.** `SirenController` has no audio and no DOM. It turns inputs into
-  a declarative state and takes its clock as a parameter, so the tests run
-  eight-second and thirty-second timers instantly.
-
-### Default tones
-
-| Tone | Pitch | Rate | Shape |
-| --- | --- | --- | --- |
-| Wail | 650–1500 Hz | 13 cycles/min | 42% rise, curved |
-| Yelp | 650–1550 Hz | 190 cycles/min | 45% rise, curved |
-| Hi-Lo 1 | 660 / 880 Hz | 60 cycles/min | two-tone |
-| Hi-Lo 2 | 540 / 720 Hz | 45 cycles/min | two-tone |
-| Hyper-Yelp 1 | 800–1800 Hz | 12 cycles/s | fast rise, falling sweep |
-| Hyper-Yelp 2 | 700–1600 Hz | 7 cycles/s | symmetric |
-| Hyper-Lo 1 | 700 / 940 Hz | 5 cycles/s | two-tone |
-| Hyper-Lo 2 | 600 / 900 Hz | 7 cycles/s | two-tone |
-| Low Yelp | 500–1000 Hz | 190 cycles/min | 45% rise, curved |
-| Manual Wail | 600–1500 Hz | 1.6 s up, 3.2 s down | press and hold |
-| Air Horn | 370 Hz + 466 Hz | | two pulse voices |
-| Alarm Chirp | 1900–2500 Hz | 3 chirps, once a second | gated |
-
-These numbers are this project's own starting points. They sit inside the
-envelopes that siren rules commonly describe (for example California Title 13:
-wail 10–30 cycles/min, yelp 150–250 cycles/min) and inside the 500–2000 Hz band
-that siren amplifiers typically quote, but they were not measured from any
-product. Tune them in the tone lab.
-
-### Use the core without the page
-
-```js
-import { renderTone, encodeWav } from './src/dsp/render.js';
-import { DEFAULT_TONES } from './src/dsp/tones.js';
-import { writeFile } from 'node:fs/promises';
-
-// A seamless yelp loop, straight from Node.
-const { samples, sampleRate } = renderTone(DEFAULT_TONES.yelp);
-await writeFile('yelp.wav', Buffer.from(encodeWav([samples], sampleRate)));
-```
-
-```js
-import { SirenController } from './src/controller.js';
-
-const controller = new SirenController({ onChange: (view) => console.log(view.sounding) });
-controller.pressKey('wail');   // -> 'tone'
-controller.press('airhorn');   // -> 'airhorn' (wail is overridden, not cancelled)
-controller.release('airhorn'); // -> 'tone'
-```
+  changes, so switching tones cannot click.
+- **One core, four hosts.** `SirenCore` is plain JavaScript. The same code runs
+  in the AudioWorklet, in a ScriptProcessor fallback for browsers without
+  worklets, in the offline WAV renderer, and in Node for the tests.
+- **The logic.** `SirenController` turns inputs into a declarative state and
+  takes its clock as a parameter, so the tests run eight-second and
+  thirty-second timers instantly.
+- **Drive-by.** Plain geometry: a source moving along a straight road past a
+  listener 6 m away. The Doppler factor is `c / (c + radial speed)` and the
+  level follows the inverse-distance law. Sound travel time is ignored.
 
 ## Tests
 
@@ -155,34 +221,30 @@ controller.release('airhorn'); // -> 'tone'
 npm test
 ```
 
-The suite runs on Node's built-in test runner and covers the tone maths, the oscillator
-(pitch accuracy, click-free switching, manual ramp behaviour), the speaker
-model, loop seamlessness of the WAV renderer, and every controller rule above.
+The suite runs on Node's built-in test runner and covers the tone maths, the
+measured defaults, the oscillator (pitch accuracy, click-free switching, the
+manual ramp, the stepped air horn), the speaker model, drive, low voice, echo
+and drive-by, loop seamlessness of the WAV renderer, and every controller rule
+above.
 
 ## Where the behaviour comes from
 
-The control-head rules follow what manufacturers publish in installation and
-operation manuals for current siren amplifiers. The main reference was the
-public manual and data sheet for Code 3's Z3S siren, which documents the
-priority order, the 8-second Hit-N-Go, Scroll and Scroll On/Off, hands-free,
-park kill and standby, manual tones, and the 30-second microphone lockout.
+- Tone names and sample clips: Code 3's
+  [Z3S product page](https://www.code3esg.com/us/en/products/matrix/central-nodes/z3-siren-matrix).
+- Control-head rules: the public installation and operation manual and the
+  data sheet for the Z3S, which document the priority order, the 8-second
+  Hit-N-Go, Scroll and Scroll On/Off, hands-free, park kill and standby,
+  alert levels, manual tones and the 30-second microphone lockout.
+- Rate windows shown in the tone lab: California Title 13 §1028 (wail 10–30
+  cycles/min, yelp 150–250 cycles/min).
 
-What is deliberately **not** here:
+What is deliberately **not** here: lighting control beyond the on-screen
+lightbar, the vehicle network, auxiliary outputs, the configuration software,
+and the hardware protections of a real unit.
 
-- Lighting control, the vehicle network, auxiliary outputs and the
-  configuration software of a real unit.
-- Hardware protection (over-voltage, over-current, over-temperature shutdowns).
-- Any manufacturer's actual tones. Proprietary tones are left out, and the
-  tones that are here are original approximations of generic siren sounds, not
-  recordings or reverse-engineered copies.
+## Prior art
 
-"Code 3", "Z3S" and "Matrix" are trademarks of their owner. This project is
-independent and is not affiliated with, endorsed by, or supported by any siren
-manufacturer.
-
-## Related work
-
-Browser siren synthesizers already exist, and are worth a look:
+Generic browser siren synthesizers already exist:
 
 - [sirengenerator.com](https://sirengenerator.com/) has many presets and
   editable synthesis parameters.
@@ -191,11 +253,23 @@ Browser siren synthesizers already exist, and are worth a look:
   single-file Web Audio siren panels with manual wail, air horn, dual tone and
   a PA microphone.
 
-What this project adds is the controller: the priority ladder, Hit-N-Go,
-Scroll, hands-free, park kill and standby, and microphone lockout, written as
-a tested, reusable state machine, plus a DSP core that runs unchanged outside
-the browser.
+[Photon 2](https://github.com/photonle/Photon-v2/wiki) for Garry's Mod includes
+a Code 3 Z3 siren set inside a game.
+
+We did not find an existing standalone open-source **web** implementation of
+the Z3S tone set with its control-head logic. That is the gap this project
+fills: measured tones, the controller as a tested state machine, and a DSP
+core that runs unchanged outside the browser.
+
+## Safety and trademarks
+
+This is an unofficial simulator. It is not affiliated with, endorsed by, or
+supported by Code 3. Code 3, Z3, Z3S, Matrix and Banshee are trademarks of
+their respective owners.
+
+Do not use this software to impersonate an emergency vehicle, clear traffic,
+or create a hazard.
 
 ## License
 
-[MIT](LICENSE)
+MIT. See [LICENSE](LICENSE).

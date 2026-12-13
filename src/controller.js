@@ -21,6 +21,8 @@
  *               again. Air horn and alarm ignore standby.
  *   Mic lockout Holding push-to-talk for 30 seconds drops the microphone
  *               until it is released.
+ *   Alert level The slide switch: 0 off, 1 lights, 2 lights and Wail, 3 lights
+ *               and Yelp. Tone keys still work at any level.
  *
  * Time comes from an injected clock so tests can run it instantly.
  */
@@ -32,6 +34,9 @@ export const LONG_PRESS_MS = 600;
 export const MIC_LOCKOUT_MS = 30000;
 
 export const HORN_MODES = Object.freeze(['hitngo', 'scroll', 'scrollOff']);
+
+/** The tone key each alert level latches (null: no tone at that level). */
+export const LEVEL_KEYS = Object.freeze([null, null, 'wail', 'yelp']);
 export const KEY_SLOTS = Object.freeze(['primary', 'hit', 'secondary', 'secondaryHit']);
 
 /**
@@ -66,6 +71,7 @@ export class SirenController {
     this.tones = defaultTones();
     this.keys = copyKeys(DEFAULT_KEYS);
     this.state = {
+      level: 0, // alert slide switch, 0..3
       active: null, // id of the latched tone key
       standby: false, // the latched key is held silent by park kill
       park: false,
@@ -184,9 +190,27 @@ export class SirenController {
     this._emit();
   }
 
-  /** Turn every latched tone off. */
+  /** Move the alert slide switch to 0, 1, 2 or 3. */
+  setLevel(level) {
+    const n = Math.round(Number(level));
+    if (!(n >= 0 && n < LEVEL_KEYS.length)) return;
+    const s = this.state;
+    s.level = n;
+    const keyId = LEVEL_KEYS[n];
+    if (!keyId) {
+      this._clearTones();
+    } else if (s.active !== keyId) {
+      s.active = keyId;
+      s.standby = s.park;
+      this._endHit();
+    }
+    this._emit();
+  }
+
+  /** Everything off: latched tones and the alert level. */
   allOff() {
     this._clearTones();
+    this.state.level = 0;
     this._emit();
   }
 
@@ -207,7 +231,7 @@ export class SirenController {
 
   resetTone(id) {
     if (!DEFAULT_TONES[id]) return;
-    this.tones[id] = { ...DEFAULT_TONES[id] };
+    this.tones[id] = sanitizeTone(DEFAULT_TONES[id]);
     this._emit();
   }
 
@@ -228,7 +252,7 @@ export class SirenController {
   toJSON() {
     const { handsFree, dual, hornMode } = this.state;
     return {
-      version: 1,
+      version: 2,
       tones: this.tones,
       keys: this.keys.map(({ id, primary, hit, secondary, secondaryHit }) => ({ id, primary, hit, secondary, secondaryHit })),
       options: { handsFree, dual, hornMode }, // park is a vehicle state, not a setting
@@ -271,6 +295,7 @@ export class SirenController {
    *   requests   every rung that is currently asking to sound
    *   dsp        the state to hand to SirenCore.apply()
    *   keys       lamp state per tone key: 'on' | 'standby' | 'off'
+   *   level      alert slide switch position; `lights` is true from level 1
    */
   resolve() {
     const s = this.state;
@@ -304,6 +329,8 @@ export class SirenController {
     return {
       sounding,
       requests,
+      level: s.level,
+      lights: s.level >= 1,
       activeKey: key ? key.id : null,
       standby: !!key && s.standby,
       hit,

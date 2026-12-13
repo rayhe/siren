@@ -293,6 +293,56 @@ test('allOff clears the latched tone and any Hit-N-Go', () => {
   assert.equal(v.hit, false);
 });
 
+test('alert levels: 1 is lights only, 2 latches Wail, 3 latches Yelp, 0 clears', () => {
+  const { c } = setup();
+  assert.equal(c.resolve().lights, false);
+
+  c.setLevel(1);
+  assert.equal(c.resolve().lights, true);
+  assert.equal(c.resolve().sounding, 'idle');
+
+  c.setLevel(2);
+  assert.deepEqual(ids(c.resolve()), ['wail', null]);
+  c.setLevel(3);
+  assert.deepEqual(ids(c.resolve()), ['yelp', null]);
+  assert.equal(c.resolve().level, 3);
+
+  c.setLevel(1);
+  assert.equal(c.resolve().sounding, 'idle');
+  assert.equal(c.resolve().lights, true);
+
+  c.setLevel(3);
+  c.setLevel(0);
+  assert.equal(c.resolve().sounding, 'idle');
+  assert.equal(c.resolve().lights, false);
+
+  for (const bad of [4, -1, 'x', NaN]) c.setLevel(bad);
+  assert.equal(c.resolve().level, 0);
+});
+
+test('alert levels leave the tone keys free, respect park, and clear with allOff', () => {
+  const { c, tapKey } = setup();
+  c.setLevel(1);
+  tapKey('hilo');
+  assert.deepEqual(ids(c.resolve()), ['hilo1', null]);
+  assert.equal(c.resolve().level, 1, 'a key press does not move the switch');
+
+  c.setLevel(2);
+  tapKey('wail');
+  assert.equal(c.resolve().sounding, 'idle', 'the lit key still toggles off');
+  assert.equal(c.resolve().lights, true);
+
+  c.set('park', true);
+  c.setLevel(3);
+  assert.equal(c.resolve().standby, true, 'in park the tone waits in standby');
+  assert.equal(c.resolve().keys.yelp, 'standby');
+
+  c.allOff();
+  assert.equal(c.resolve().level, 0);
+  assert.equal(c.resolve().lights, false);
+  assert.equal(c.resolve().activeKey, null);
+});
+
 test('audition plays a lab tone as an override, manual as a held manual', () => {
   const { c } = setup();
   c.audition('hyperlo2');

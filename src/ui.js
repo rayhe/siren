@@ -1,16 +1,18 @@
 /**
- * The page: binds the DOM to SirenController (logic) and SirenEngine (sound).
+ * The page: binds the DOM to a Siren (control-head logic plus sound).
  */
 
-import { SirenController } from './controller.js';
-import { SirenEngine } from './engine.js';
+import { Siren } from './siren.js';
 import { PitchPlot } from './plot.js';
 import {
-  TONE_ORDER, LATCHABLE, toneFreq, cyclePeriod, describeTone, pitchLerp,
+  DEFAULT_TONES, TONE_ORDER, LATCHABLE, MEASURED,
+  toneFreq, manualFreq, cyclePeriod, hornPeriod, describeTone, sanitizeTone,
 } from './dsp/tones.js';
 import { renderTone, encodeWav } from './dsp/render.js';
 
-const STORE_KEY = 'siren.settings.v1';
+const STORE_KEY = 'siren.settings.v2';
+const MPH = 0.44704; // metres per second
+const PASS_SPEEDS = [30, 50, 75]; // mph
 const TRACE_SECONDS = 6;
 const RING = 4096;
 const TAP_MS = 80;
@@ -41,23 +43,27 @@ const P = {
 const PARAMS = {
   sweep: [P.lo, P.hi, P.cpm,
     { key: 'rise', label: 'Rising share of cycle', unit: '%', min: 2, max: 98, step: 1, scale: 100 },
-    { key: 'curve', label: 'Curve (0 = straight)', unit: '', min: 0, max: 6, step: 0.1 }],
+    { key: 'curve', label: 'Rise curve (0 = straight)', unit: '', min: -4, max: 6, step: 0.1 },
+    { key: 'fall', label: 'Fall curve (0 = straight)', unit: '', min: -4, max: 6, step: 0.1 }],
   twotone: [P.lo, P.hi, P.cpm,
     { key: 'split', label: 'High-tone share of cycle', unit: '%', min: 10, max: 90, step: 1, scale: 100 }],
   manual: [P.lo, P.hi,
     { key: 'riseS', label: 'Climb time', unit: 's', min: 0.2, max: 10, step: 0.1 },
     { key: 'fallS', label: 'Coast time', unit: 's', min: 0.2, max: 15, step: 0.1 }],
-  horn: [
-    { key: 'f', label: 'Pitch', unit: 'Hz', min: 200, max: 1000, step: 5 },
-    { key: 'ratio', label: 'Second voice interval', unit: '×', min: 1.05, max: 2, step: 0.01 },
-    { key: 'partnerGain', label: 'Second voice level', unit: '%', min: 0, max: 100, step: 1, scale: 100 },
-    { key: 'duty', label: 'Pulse width', unit: '%', min: 10, max: 90, step: 1, scale: 100 }],
+  horn: [0, 1, 2, 3].map((index) => (
+    { key: 'steps', index, label: `Pitch ${index + 1}`, unit: 'Hz', min: 200, max: 3000, step: 2 })),
   chirp: [P.lo, P.hi,
     { key: 'chirpMs', label: 'Chirp length', unit: 'ms', min: 10, max: 500, step: 5 },
     { key: 'gapMs', label: 'Gap', unit: 'ms', min: 5, max: 500, step: 5 },
     { key: 'count', label: 'Chirps per burst', unit: '', min: 1, max: 8, step: 1 },
     { key: 'periodMs', label: 'Repeat every', unit: 'ms', min: 200, max: 5000, step: 50 }],
 };
+
+// A parameter is a field of the tone, or one entry of an array field.
+const readParam = (tone, p) => (p.index === undefined ? tone[p.key] : tone[p.key][p.index]);
+const patchParam = (tone, p, value) => (p.index === undefined
+  ? { [p.key]: value }
+  : { [p.key]: tone[p.key].map((v, i) => (i === p.index ? value : v)) });
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -118,9 +124,13 @@ function bindKey(button, onDown, onUp, tapMs) {
  *        files cannot be saved at all, and the WAV button is removed
  */
 export function start(host = {}) {
-  const ui = { volume: 35, speaker: true, split: false, labTone: 'wail', lastKey: 'wail' };
+  const ui = {
+    volume: 35, drive: 25, speaker: true, low: false, echo: false, split: false,
+    passSpeed: 50, labTone: 'wail', lastKey: 'wail',
+  };
   let view = null;
-  let status = { source: [null, null], tone: [null, null], aux: 'none' };
+  let status = { source: [null, null], tone: [null, null], aux: 'none', pass: -1 };
+  let passKey = null; // the tone key a drive-by switched on, to switch off afterwards
   let micError = '';
   let audioError = '';
   let radioName = '';
@@ -130,18 +140,26 @@ export function start(host = {}) {
 
   const ring = [new Float32Array(RING), new Float32Array(RING)];
   let ringAt = 0;
-  const engine = new SirenEngine({
+  const siren = new Siren({
+    onChange,
     onTelemetry(report) {
+      // The trace shows the pitch a listener hears, so a drive-by bends it.
+      const heard = report.pitch || 1;
       for (let i = 0; i < report.f0.length; i++) {
-        ring[0][ringAt] = report.f0[i];
-        ring[1][ringAt] = report.f1[i];
+        ring[0][ringAt] = report.f0[i] * heard;
+        ring[1][ringAt] = report.f1[i] * heard;
         ringAt = (ringAt + 1) % RING;
       }
       const changed = report.source[0] !== status.source[0] || report.aux !== status.aux;
-      status = { source: report.source, tone: report.tone, aux: report.aux };
+      const wasPassing = status.pass >= 0;
+      const pass = typeof report.pass === 'number' ? report.pass : -1;
+      status = { source: report.source, tone: report.tone, aux: report.aux, pass };
       if (changed && view) renderReadout();
+      if (wasPassing !== pass >= 0) onPassChange();
+      if (pass >= 0) $('road-dot').style.left = `${(pass * 100).toFixed(1)}%`;
     },
   });
+  const { controller, engine } = siren;
 
   const wake = () => {
     const first = !engine.ctx;
@@ -161,14 +179,12 @@ export function start(host = {}) {
     );
   };
 
-  const controller = new SirenController({ onChange: onChange });
-
   function onChange(next) {
     view = next;
-    engine.apply(next.dsp);
     engine.setRadioPlaying(controller.state.rrb);
     if (next.activeKey) ui.lastKey = next.activeKey;
     renderKeys();
+    renderLevel();
     renderReadout();
     renderChips(true);
     renderLadder();
@@ -183,10 +199,10 @@ export function start(host = {}) {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       try {
-        const { volume, speaker, split, labTone } = ui;
+        const { volume, drive, speaker, low, echo, split, passSpeed, labTone } = ui;
         localStorage.setItem(STORE_KEY, JSON.stringify({
           controller: controller.toJSON(),
-          ui: { volume, speaker, split, labTone },
+          ui: { volume, drive, speaker, low, echo, split, passSpeed, labTone },
         }));
       } catch { /* storage unavailable: settings last for this visit only */ }
     }, 300);
@@ -199,8 +215,11 @@ export function start(host = {}) {
       controller.load(saved.controller);
       const s = saved.ui || {};
       if (Number.isFinite(s.volume)) ui.volume = Math.min(100, Math.max(0, s.volume));
-      if (typeof s.speaker === 'boolean') ui.speaker = s.speaker;
-      if (typeof s.split === 'boolean') ui.split = s.split;
+      if (Number.isFinite(s.drive)) ui.drive = Math.min(100, Math.max(0, s.drive));
+      for (const flag of ['speaker', 'low', 'echo', 'split']) {
+        if (typeof s[flag] === 'boolean') ui[flag] = s[flag];
+      }
+      if (PASS_SPEEDS.includes(s.passSpeed)) ui.passSpeed = s.passSpeed;
       if (TONE_ORDER.includes(s.labTone)) ui.labTone = s.labTone;
     } catch { /* damaged or unavailable storage: start from defaults */ }
   }
@@ -259,9 +278,14 @@ export function start(host = {}) {
     }
     return HOTKEYS[key] ? holdBindings.get(HOTKEYS[key]) : null;
   };
+  const allOff = () => {
+    passKey = null;
+    engine.apply({ pass: null });
+    controller.allOff();
+  };
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
-      controller.allOff();
+      allOff();
       return;
     }
     if (event.repeat) return;
@@ -284,7 +308,22 @@ export function start(host = {}) {
       if (radio.checked) controller.set('hornMode', radio.value);
     });
   }
-  $('all-off').addEventListener('click', () => controller.allOff());
+  $('all-off').addEventListener('click', allOff);
+
+  const levelRadios = [...document.querySelectorAll('input[name="level"]')];
+  for (const radio of levelRadios) {
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      wake();
+      controller.setLevel(Number(radio.value));
+    });
+  }
+  function renderLevel() {
+    for (const radio of levelRadios) radio.checked = Number(radio.value) === view.level;
+    $('slide').style.setProperty('--level', String(view.level));
+    $('lightbar').dataset.on = String(view.lights);
+    document.body.dataset.lights = view.lights ? 'on' : 'off';
+  }
 
   $('radio-file').addEventListener('change', async (event) => {
     const file = event.target.files && event.target.files[0];
@@ -301,25 +340,65 @@ export function start(host = {}) {
   });
 
   const applyOutput = () => {
-    const gain = (ui.volume / 100) ** 2; // a squared taper feels even to the ear
-    engine.apply({ volume: gain, speaker: ui.speaker, split: ui.split });
+    siren.setSound({
+      volume: (ui.volume / 100) ** 2, // a squared taper feels even to the ear
+      drive: ui.drive / 100,
+      speaker: ui.speaker,
+      low: ui.low,
+      echo: ui.echo,
+      split: ui.split,
+    });
     $('volume-out').textContent = `${Math.round(ui.volume)}%`;
+    $('drive-out').textContent = `${Math.round(ui.drive)}%`;
   };
-  $('volume').addEventListener('input', (event) => {
-    ui.volume = Number(event.target.value);
-    applyOutput();
-    scheduleSave();
+  for (const name of ['volume', 'drive']) {
+    $(name).addEventListener('input', (event) => {
+      ui[name] = Number(event.target.value);
+      applyOutput();
+      scheduleSave();
+    });
+  }
+  for (const flag of ['speaker', 'low', 'echo', 'split']) {
+    $(`opt-${flag}`).addEventListener('change', (event) => {
+      ui[flag] = event.target.checked;
+      applyOutput();
+      scheduleSave();
+    });
+  }
+
+  // ---- drive-by -----------------------------------------------------------
+
+  for (const radio of document.querySelectorAll('input[name="passSpeed"]')) {
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      ui.passSpeed = Number(radio.value);
+      scheduleSave();
+    });
+  }
+  $('pass-go').addEventListener('click', () => {
+    if (status.pass >= 0) {
+      siren.cancelDriveBy();
+      return;
+    }
+    wake();
+    if (view.sounding === 'idle' && !view.standby) {
+      // Nothing is sounding: run Wail for the pass and switch it off after.
+      passKey = controller.keys[0].id;
+      siren.tap(passKey);
+    }
+    siren.driveBy({ speed: ui.passSpeed * MPH });
   });
-  $('opt-speaker').addEventListener('change', (event) => {
-    ui.speaker = event.target.checked;
-    applyOutput();
-    scheduleSave();
-  });
-  $('opt-split').addEventListener('change', (event) => {
-    ui.split = event.target.checked;
-    applyOutput();
-    scheduleSave();
-  });
+  function onPassChange() {
+    const passing = status.pass >= 0;
+    $('pass-go').textContent = passing ? 'Stop drive-by' : 'Start drive-by';
+    $('pass-go').classList.toggle('is-down', passing);
+    $('road').hidden = !passing;
+    if (!passing && passKey) {
+      if (controller.state.active === passKey && !controller.state.standby) siren.tap(passKey);
+      passKey = null;
+    }
+    if (view) renderChips(true);
+  }
 
   function renderKeys() {
     for (const button of toneButtons) {
@@ -414,6 +493,8 @@ export function start(host = {}) {
     const s = controller.state;
     const chips = [];
     if (view.hit) chips.push(['accent', `Hit-N-Go ${(view.hitRemainingMs / 1000).toFixed(1)} s`]);
+    if (status.pass >= 0) chips.push(['accent', `Drive-by ${ui.passSpeed} mph`]);
+    if (view.level) chips.push(['', `Alert ${view.level}`]);
     if (view.standby) chips.push(['blink', 'Standby']);
     if (s.park) chips.push(['', 'Park']);
     if (s.handsFree) chips.push(['', 'Hands-free']);
@@ -535,15 +616,6 @@ export function start(host = {}) {
 
   const secondsLabel = (span) => (t) => (span < 1.5 ? `${Math.round(t * 1000)} ms` : `${Number(t.toFixed(2))} s`);
 
-  function manualGesture(tone, hold, t) {
-    const overshoot = 0.08;
-    const arrival = Math.log((1 + overshoot) / overshoot);
-    const up = (x) => Math.min(1, (1 + overshoot) * (1 - Math.exp((-arrival * x) / tone.riseS)));
-    if (t <= hold) return pitchLerp(tone.lo, tone.hi, up(t));
-    const pos = -overshoot + (up(hold) + overshoot) * Math.exp((-arrival * (t - hold)) / tone.fallS);
-    return pos > 0 ? pitchLerp(tone.lo, tone.hi, pos) : 0;
-  }
-
   function drawLab() {
     const tone = labTone();
     const columns = 900;
@@ -553,8 +625,12 @@ export function start(host = {}) {
     if (tone.kind === 'manual') {
       const hold = tone.riseS + 1;
       span = hold + tone.fallS + 0.3;
-      for (let i = 0; i < columns; i++) values[i] = manualGesture(tone, hold, (i / (columns - 1)) * span);
+      for (let i = 0; i < columns; i++) values[i] = manualFreq(tone, hold, (i / (columns - 1)) * span);
       note = `held for ${Number(hold.toFixed(1))} s, then released`;
+    } else if (tone.kind === 'horn') {
+      span = hornPeriod(tone) * 3;
+      for (let i = 0; i < columns; i++) values[i] = toneFreq(tone, (i / (columns - 1)) * span);
+      note = 'three round trips';
     } else {
       const period = cyclePeriod(tone);
       span = period ? period * 2 : 0.4;
@@ -570,6 +646,13 @@ export function start(host = {}) {
 
     const spec = $('lab-spec');
     spec.replaceChildren(el('span', { textContent: describeTone(tone) }));
+    if (!MEASURED.includes(tone.id)) {
+      spec.append(el('span', { className: 'pill', textContent: 'This project\u2019s own tone' }));
+    } else if (JSON.stringify(sanitizeTone(tone)) === JSON.stringify(sanitizeTone(DEFAULT_TONES[tone.id]))) {
+      spec.append(el('span', { className: 'pill ok', textContent: 'Fitted to the measured sample' }));
+    } else {
+      spec.append(el('span', { className: 'pill warn', textContent: 'Edited: no longer the measured fit' }));
+    }
     const rateWindow = RATE_WINDOWS[tone.id];
     if (rateWindow) {
       const inside = tone.cpm >= rateWindow.min && tone.cpm <= rateWindow.max;
@@ -598,20 +681,20 @@ export function start(host = {}) {
   function buildLab() {
     const tone = labTone();
     const rows = PARAMS[tone.kind].map((p) => {
-      const id = `param-${p.key}`;
+      const id = p.index === undefined ? `param-${p.key}` : `param-${p.key}-${p.index}`;
       const input = el('input', {
         type: 'range', id,
         min: String(p.log ? 0 : p.min), max: String(p.log ? 1000 : p.max), step: String(p.log ? 1 : p.step),
-        value: String(toSlider(p, tone[p.key])),
+        value: String(toSlider(p, readParam(tone, p))),
       });
-      const output = el('output', { htmlFor: id, textContent: showValue(p, tone[p.key]) });
+      const output = el('output', { htmlFor: id, textContent: showValue(p, readParam(tone, p)) });
       input.addEventListener('input', () => {
-        controller.setTone(tone.id, { [p.key]: fromSlider(p, Number(input.value)) });
+        controller.setTone(tone.id, patchParam(labTone(), p, fromSlider(p, Number(input.value))));
         const now = labTone();
         // Linked limits (high must stay above low) can move a neighbour.
         for (const row of rows) {
-          if (row.p !== p) row.input.value = String(toSlider(row.p, now[row.p.key]));
-          row.output.textContent = showValue(row.p, now[row.p.key]);
+          if (row.p !== p) row.input.value = String(toSlider(row.p, readParam(now, row.p)));
+          row.output.textContent = showValue(row.p, readParam(now, row.p));
         }
         afterToneEdit();
       });
@@ -664,7 +747,9 @@ export function start(host = {}) {
     const tone = labTone();
     const note = $('lab-note');
     try {
-      const rendered = renderTone(tone, { cycles: 1, minSeconds: 3, speaker: ui.speaker });
+      const rendered = renderTone(tone, {
+        cycles: 1, minSeconds: 3, speaker: ui.speaker, low: ui.low, drive: ui.drive / 100,
+      });
       const blob = new Blob([encodeWav([rendered.samples], rendered.sampleRate)], { type: 'audio/wav' });
       const filename = `siren-${tone.id}.wav`;
       if (host.save) await host.save(blob, filename);
@@ -711,8 +796,9 @@ export function start(host = {}) {
   $('opt-dual').checked = s.dual;
   $(`horn-${s.hornMode}`).checked = true;
   $('volume').value = String(ui.volume);
-  $('opt-speaker').checked = ui.speaker;
-  $('opt-split').checked = ui.split;
+  $('drive').value = String(ui.drive);
+  for (const flag of ['speaker', 'low', 'echo', 'split']) $(`opt-${flag}`).checked = ui[flag];
+  $(`pass-${ui.passSpeed}`).checked = true;
   applyOutput();
   buildAssign();
   buildLab();

@@ -89,13 +89,17 @@ export class SirenEngine {
     this._input.connect(node);
     node.connect(ctx.destination);
     this._post(this.state);
+    delete this.state.pass; // a drive-by is an event, not a setting to replay
     if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
   }
 
   /** Merge `patch` into the DSP state (see SirenCore.apply). Works before start(). */
   apply(patch) {
     Object.assign(this.state, patch);
-    if (this._post) this._post(patch);
+    if (this._post) {
+      this._post(patch);
+      delete this.state.pass;
+    }
   }
 
   /**

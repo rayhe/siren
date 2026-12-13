@@ -6,10 +6,11 @@
  * what a tone sounds like: the fundamental in Hz at `t` seconds after the tone
  * started (0 means "gated off").
  *
- * The numbers below are this project's own starting points, chosen to sit
- * inside the envelopes that siren standards describe (wail 10-30 cycles/min,
- * yelp 150-250 cycles/min, energy in the 1-2 kHz octave bands). They were not
- * measured from, and are not copies of, any manufacturer's tones.
+ * The ten Z3 tones below were fitted to pitch tracks measured from the
+ * manufacturer's public sample clips (see docs/measurements.md for the method
+ * and the error of each fit). No audio from those clips is included: a tone
+ * here is a few numbers and the oscillator makes the sound. Low Yelp and the
+ * alarm chirp are this project's own additions.
  */
 
 export const LIMITS = Object.freeze({
@@ -19,8 +20,8 @@ export const LIMITS = Object.freeze({
   cpmMax: 1200,
 });
 
-const sweep = (id, name, lo, hi, cpm, rise, curve) => ({
-  id, name, kind: 'sweep', lo, hi, cpm, rise, curve, wave: 'square', duty: 0.5,
+const sweep = (id, name, lo, hi, cpm, rise, curve, fall) => ({
+  id, name, kind: 'sweep', lo, hi, cpm, rise, curve, fall, wave: 'square', duty: 0.5,
 });
 
 const twoTone = (id, name, lo, hi, cpm, split = 0.5) => ({
@@ -28,34 +29,41 @@ const twoTone = (id, name, lo, hi, cpm, split = 0.5) => ({
 });
 
 export const DEFAULT_TONES = Object.freeze({
-  wail: sweep('wail', 'Wail', 650, 1500, 13, 0.42, 2.2),
-  yelp: sweep('yelp', 'Yelp', 650, 1550, 190, 0.45, 1.6),
-  hilo1: twoTone('hilo1', 'Hi-Lo 1', 660, 880, 60),
-  hilo2: twoTone('hilo2', 'Hi-Lo 2', 540, 720, 45),
-  hyperyelp1: sweep('hyperyelp1', 'Hyper-Yelp 1', 800, 1800, 720, 0.12, 0.8),
-  hyperyelp2: sweep('hyperyelp2', 'Hyper-Yelp 2', 700, 1600, 420, 0.5, 1.2),
-  hyperlo1: twoTone('hyperlo1', 'Hyper-Lo 1', 700, 940, 300),
-  hyperlo2: twoTone('hyperlo2', 'Hyper-Lo 2', 600, 900, 420),
-  lowyelp: sweep('lowyelp', 'Low Yelp', 500, 1000, 190, 0.45, 1.6),
+  wail: sweep('wail', 'Wail', 590, 1660, 12.8, 0.42, 2.0, -0.2),
+  yelp: sweep('yelp', 'Yelp', 590, 1665, 197, 0.51, 1.9, -0.2),
+  hyperyelp1: sweep('hyperyelp1', 'Hyper-Yelp 1', 560, 1700, 394, 0.525, 2.1, 0),
+  hyperyelp2: sweep('hyperyelp2', 'Hyper-Yelp 2', 580, 1685, 263.5, 0.52, 2.0, -0.2),
+  hilo1: twoTone('hilo1', 'Hi-Lo 1', 843, 1265, 49.4),
+  hilo2: twoTone('hilo2', 'Hi-Lo 2', 721, 1010, 40.8, 0.52),
+  hyperlo1: twoTone('hyperlo1', 'Hyper-Lo 1', 841, 1261, 98.5),
+  hyperlo2: twoTone('hyperlo2', 'Hyper-Lo 2', 723, 1012, 81.8, 0.52),
   manual: {
     id: 'manual', name: 'Manual Wail', kind: 'manual',
-    lo: 600, hi: 1500, riseS: 1.6, fallS: 3.2, wave: 'square', duty: 0.5,
+    lo: 500, hi: 1660, riseS: 1.75, fallS: 2.9, curve: 2.0, fall: 0, wave: 'square', duty: 0.5,
   },
   airhorn: {
+    // One square oscillator stepping through four pitches, a fixed number of
+    // half-cycles each. The round trip repeats 68 times a second, which is
+    // what makes it rasp like a horn instead of ringing like a chord.
     id: 'airhorn', name: 'Air Horn', kind: 'horn',
-    f: 370, ratio: 1.26, partnerGain: 0.7, bend: 0.04, bendMs: 70, wave: 'square', duty: 0.3,
+    steps: Object.freeze([846, 632, 1676, 1266]), halves: Object.freeze([6, 5, 12, 9]),
+    wave: 'square', duty: 0.5,
   },
+  lowyelp: sweep('lowyelp', 'Low Yelp', 500, 1000, 197, 0.51, 1.9, -0.2),
   alarm: {
     id: 'alarm', name: 'Alarm Chirp', kind: 'chirp',
     lo: 1900, hi: 2500, chirpMs: 70, gapMs: 60, count: 3, periodMs: 1000, wave: 'square', duty: 0.5,
   },
 });
 
-/** Display order for pickers. */
+/** Display order for pickers: the ten Z3 tones, then this project's extras. */
 export const TONE_ORDER = Object.freeze([
-  'wail', 'yelp', 'hilo1', 'hilo2', 'hyperyelp1', 'hyperyelp2',
-  'hyperlo1', 'hyperlo2', 'lowyelp', 'manual', 'airhorn', 'alarm',
+  'wail', 'yelp', 'hyperyelp1', 'hyperyelp2', 'hilo1', 'hilo2',
+  'hyperlo1', 'hyperlo2', 'manual', 'airhorn', 'lowyelp', 'alarm',
 ]);
+
+/** Tones fitted to measurements of the public sample clips. */
+export const MEASURED = Object.freeze(TONE_ORDER.filter((id) => !['lowyelp', 'alarm'].includes(id)));
 
 /** Tones that can be latched on a tone key (continuous, self-running). */
 export const LATCHABLE = Object.freeze(TONE_ORDER.filter((id) => !['manual', 'airhorn', 'alarm'].includes(id)));
@@ -71,12 +79,13 @@ const cyclePos = (x) => {
 };
 
 /**
- * Sweep shaping. k = 0 is a straight line in pitch; larger k bends the ramp
- * like a charging capacitor (fast at first, flattening toward the target),
- * which is how the control voltage of an analog siren behaves.
+ * Sweep shaping, 0..1 in and out. k = 0 is a straight line in pitch. A
+ * positive k bends the ramp like a charging capacitor (fast at first,
+ * flattening toward the target), which is how the measured rises behave; a
+ * negative k starts slowly and speeds up.
  */
 export function shape(x, k) {
-  if (k < 1e-3) return x;
+  if (Math.abs(k) < 1e-3) return x;
   return (1 - Math.exp(-k * x)) / (1 - Math.exp(-k));
 }
 
@@ -96,7 +105,7 @@ export function toneFreq(tone, t) {
       const r = clamp(tone.rise, 0.02, 0.98);
       const s = u < r
         ? shape(u / r, tone.curve)
-        : 1 - shape((u - r) / (1 - r), tone.curve);
+        : 1 - shape((u - r) / (1 - r), tone.fall);
       return pitchLerp(tone.lo, tone.hi, s);
     }
     case 'twotone': {
@@ -104,9 +113,11 @@ export function toneFreq(tone, t) {
       return u < tone.split ? tone.hi : tone.lo;
     }
     case 'horn': {
-      // A short downward pitch settle at the start, like air pressure building.
-      const b = tone.bend * Math.exp((-t * 1000) / tone.bendMs);
-      return tone.f * (1 + b);
+      const { ends, period } = hornTiming(tone);
+      const tp = cyclePos(t / period) * period;
+      let i = 0;
+      while (i < ends.length - 1 && tp >= ends[i]) i++;
+      return tone.steps[i];
     }
     case 'chirp': {
       const tp = cyclePos((t * 1000) / tone.periodMs) * tone.periodMs;
@@ -125,7 +136,54 @@ export function toneFreq(tone, t) {
   }
 }
 
-/** Seconds per cycle for self-repeating tones, or null. */
+/**
+ * The manual tone as a gesture: pitch `t` seconds after the button goes down,
+ * when it is held for `hold` seconds and then released. Returns 0 once the
+ * tone has coasted back to the bottom. The audio thread integrates the same
+ * curves sample by sample; this closed form is for drawing and for tests.
+ */
+export function manualFreq(tone, hold, t) {
+  if (t < 0) return 0;
+  const top = Math.min(1, shape(Math.min(hold, tone.riseS) / tone.riseS, tone.curve));
+  if (t <= hold) return pitchLerp(tone.lo, tone.hi, Math.min(1, shape(Math.min(t, tone.riseS) / tone.riseS, tone.curve)));
+  // The coast runs down the fall curve starting from wherever the climb got to.
+  const fallFrom = fallOffset(top, tone.fall);
+  const x = fallFrom + (t - hold) / tone.fallS;
+  if (x >= 1) return 0;
+  return pitchLerp(tone.lo, tone.hi, 1 - shape(x, tone.fall));
+}
+
+// Where on the fall curve (0..1) the position `pos` sits.
+function fallOffset(pos, k) {
+  const y = 1 - pos;
+  if (Math.abs(k) < 1e-3) return y;
+  return -Math.log(1 - y * (1 - Math.exp(-k))) / k;
+}
+
+// When each step of a horn ends within one round trip, in seconds. Cached per
+// tone object, because toneFreq() runs for every sample.
+const hornCache = new WeakMap();
+function hornTiming(tone) {
+  let timing = hornCache.get(tone);
+  if (!timing || timing.steps !== tone.steps || timing.halves !== tone.halves) {
+    const ends = new Float64Array(tone.steps.length);
+    let t = 0;
+    for (let i = 0; i < ends.length; i++) {
+      t += tone.halves[i] / (2 * tone.steps[i]);
+      ends[i] = t;
+    }
+    timing = { ends, period: t, steps: tone.steps, halves: tone.halves };
+    hornCache.set(tone, timing);
+  }
+  return timing;
+}
+
+/** Seconds for one round trip through a horn's pitches. */
+export function hornPeriod(tone) {
+  return hornTiming(tone).period;
+}
+
+/** Seconds per cycle for tones with a pitch pattern that repeats, or null. */
 export function cyclePeriod(tone) {
   if (tone.kind === 'sweep' || tone.kind === 'twotone') return 60 / tone.cpm;
   if (tone.kind === 'chirp') return tone.periodMs / 1000;
@@ -134,7 +192,7 @@ export function cyclePeriod(tone) {
 
 /** Lowest and highest fundamental a tone reaches. */
 export function toneRange(tone) {
-  if (tone.kind === 'horn') return [tone.f, tone.f * (1 + Math.max(0, tone.bend))];
+  if (tone.kind === 'horn') return [Math.min(...tone.steps), Math.max(...tone.steps)];
   return [tone.lo, tone.hi];
 }
 
@@ -147,12 +205,14 @@ export function describeTone(tone) {
     case 'twotone': {
       const rate = tone.cpm >= 300
         ? `${(tone.cpm / 60).toFixed(1)} cycles/s`
-        : `${Math.round(tone.cpm)} cycles/min`;
+        : `${Number(tone.cpm.toFixed(tone.cpm < 100 ? 1 : 0))} cycles/min`;
       const join = tone.kind === 'twotone' ? ' / ' : '–';
       return `${hz(tone.lo)}${join}${hz(tone.hi)} Hz · ${rate}`;
     }
-    case 'horn':
-      return `${hz(tone.f)} Hz + ${hz(tone.f * tone.ratio)} Hz`;
+    case 'horn': {
+      const [lo, hi] = toneRange(tone);
+      return `${tone.steps.length} pitches, ${hz(lo)}–${hz(hi)} Hz · ${Math.round(1 / hornPeriod(tone))} Hz rasp`;
+    }
     case 'chirp':
       return `${tone.count} chirps · ${hz(tone.lo)}–${hz(tone.hi)} Hz`;
     case 'manual':
@@ -191,7 +251,8 @@ export function sanitizeTone(tone, fallback = DEFAULT_TONES[tone?.id]) {
       out.cpm = num(src.cpm, fallback.cpm, cpmMin, cpmMax);
       if (fallback.kind === 'sweep') {
         out.rise = num(src.rise, fallback.rise, 0.02, 0.98);
-        out.curve = num(src.curve, fallback.curve, 0, 6);
+        out.curve = num(src.curve, fallback.curve, -4, 6);
+        out.fall = num(src.fall, fallback.fall, -4, 6);
       } else {
         out.split = num(src.split, fallback.split, 0.1, 0.9);
       }
@@ -202,14 +263,18 @@ export function sanitizeTone(tone, fallback = DEFAULT_TONES[tone?.id]) {
       out.hi = num(src.hi, fallback.hi, out.lo + 20, fMax);
       out.riseS = num(src.riseS, fallback.riseS, 0.2, 10);
       out.fallS = num(src.fallS, fallback.fallS, 0.2, 15);
+      out.curve = num(src.curve, fallback.curve, -4, 6);
+      out.fall = num(src.fall, fallback.fall, -4, 6);
       break;
-    case 'horn':
-      out.f = num(src.f, fallback.f, fMin, 1000);
-      out.ratio = num(src.ratio, fallback.ratio, 1.05, 2);
-      out.partnerGain = num(src.partnerGain, fallback.partnerGain, 0, 1);
-      out.bend = num(src.bend, fallback.bend, 0, 0.2);
-      out.bendMs = num(src.bendMs, fallback.bendMs, 5, 500);
+    case 'horn': {
+      const steps = Array.isArray(src.steps) && src.steps.length >= 1 && src.steps.length <= 8
+        ? src.steps
+        : fallback.steps;
+      out.steps = steps.map((f, i) => num(f, fallback.steps[i % fallback.steps.length], fMin, fMax));
+      const halves = Array.isArray(src.halves) ? src.halves : [];
+      out.halves = out.steps.map((f, i) => Math.round(num(halves[i], fallback.halves[i % fallback.halves.length], 1, 64)));
       break;
+    }
     case 'chirp':
       out.lo = num(src.lo, fallback.lo, fMin, fMax - 20);
       out.hi = num(src.hi, fallback.hi, out.lo + 20, fMax);
@@ -224,9 +289,11 @@ export function sanitizeTone(tone, fallback = DEFAULT_TONES[tone?.id]) {
   return out;
 }
 
+const copyTone = (tone) => (tone.steps ? { ...tone, steps: [...tone.steps], halves: [...tone.halves] } : { ...tone });
+
 /** A fresh, mutable copy of the whole default library. */
 export function defaultTones() {
   const out = {};
-  for (const id of TONE_ORDER) out[id] = { ...DEFAULT_TONES[id] };
+  for (const id of TONE_ORDER) out[id] = copyTone(DEFAULT_TONES[id]);
   return out;
 }

@@ -1,16 +1,17 @@
 :root {
-  /* Layout: one black control head sits on a calm page; the head is the same
-     in day and night, everything around it follows the viewer's theme. */
-  --page: #e7eaee;
-  --panel: #f5f6f8;
-  --ink: #12161b;
-  --muted: #55606c;
-  --line: #c7cdd5;
-  --accent-ink: #8a5200;
+  /* Layout: a night scene. One control head sits under its lightbar; when the
+     lights are on they wash the page red and blue. Single theme by choice. */
+  --page: #090c11;
+  --panel: #10141a;
+  --ink: #e9edf2;
+  --muted: #93a0ae;
+  --line: #232a34;
+  --accent-ink: #f0a431;
+  --red: #ff3b30;
+  --blue: #2f7cff;
 
-  /* The control head and its displays never change with the theme. */
-  --head: #16191e;
-  --head-edge: #2b3038;
+  --head: #171b21;
+  --head-edge: #2c323b;
   --head-ink: #d5d9de;
   --head-muted: #8a939e;
   --key: #23272e;
@@ -29,28 +30,6 @@
   --font-body: 'Barlow', 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'B612 Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --page: #0d1013;
-    --panel: #15191e;
-    --ink: #e8eaed;
-    --muted: #98a2ad;
-    --line: #2a3038;
-    --accent-ink: #f0a431;
-    color-scheme: dark;
-  }
-}
-
-:root[data-theme="dark"] {
-  --page: #0d1013;
-  --panel: #15191e;
-  --ink: #e8eaed;
-  --muted: #98a2ad;
-  --line: #2a3038;
-  --accent-ink: #f0a431;
   color-scheme: dark;
 }
 
@@ -66,10 +45,48 @@ body {
 }
 
 body {
-  background: var(--page);
+  background: var(--page) radial-gradient(1100px 460px at 50% -140px, #141b27, transparent 72%) no-repeat;
   color: var(--ink);
   font: 400 16px/1.5 var(--font-body);
   -webkit-text-size-adjust: 100%;
+}
+
+/* The lights wash the page: red from the left, blue from the right. The wash
+   is faint and fades smoothly; only the small lenses switch hard. */
+body::before,
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 400ms;
+}
+
+body::before {
+  background: radial-gradient(62vw 560px at 16% 0, rgb(255 59 48 / 0.2), transparent 70%);
+}
+
+body::after {
+  background: radial-gradient(62vw 560px at 84% 0, rgb(47 124 255 / 0.22), transparent 70%);
+}
+
+body[data-lights="on"]::before {
+  animation: wash 1s ease-in-out infinite;
+}
+
+body[data-lights="on"]::after {
+  animation: wash 1s ease-in-out -0.5s infinite;
+}
+
+@keyframes wash {
+  0%, 100% { opacity: 0.12; }
+  50% { opacity: 1; }
+}
+
+a {
+  color: var(--accent-ink);
+  text-underline-offset: 3px;
 }
 
 h1, h2, h3, p, ol, ul, fieldset, legend {
@@ -97,9 +114,11 @@ button, input, select {
 }
 
 .page {
+  position: relative;
+  z-index: 1;
   max-width: 1180px;
   margin: 0 auto;
-  padding: 28px 24px 40px;
+  padding: 32px 24px 40px;
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -117,22 +136,100 @@ main {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px 32px;
+  gap: 14px 40px;
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.eyebrow {
+  font: 400 11px/1.4 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.eyebrow span {
+  color: #4d5866;
+  margin: 0 0.25em;
 }
 
 .wordmark {
-  font: 700 clamp(64px, 11vw, 124px) / 0.82 var(--font-display);
-  letter-spacing: -0.01em;
+  font: 700 clamp(76px, 13vw, 148px) / 0.78 var(--font-display);
+  letter-spacing: -0.012em;
   text-transform: uppercase;
 }
 
+/* The two signal colours, side by side, as on the bar. */
+.wordmark::after {
+  content: '';
+  display: block;
+  height: 6px;
+  margin-top: 14px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, var(--red) 0 50%, var(--blue) 50% 100%);
+}
+
 .lede {
-  flex: 1 1 320px;
-  max-width: 60ch;
-  padding-bottom: 4px;
+  flex: 1 1 340px;
+  max-width: 58ch;
   color: var(--muted);
   font-size: 17px;
   text-wrap: pretty;
+}
+
+/* ---- lightbar ----------------------------------------------------------- */
+
+.rig {
+  display: flex;
+  flex-direction: column;
+}
+
+.lightbar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr) 0.55fr 0.55fr repeat(4, 1fr);
+  gap: 5px;
+  margin: 0 clamp(14px, 7%, 96px);
+  padding: 7px 8px 6px;
+  background: linear-gradient(#1d2229, #0d1014);
+  border: 1px solid #000;
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09);
+}
+
+.lens {
+  height: 16px;
+  border-radius: 4px;
+  background: var(--off);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.55), inset 0 7px 8px -6px rgb(255 255 255 / 0.2);
+}
+
+.lens-a { --off: #3b100d; --on: var(--red); --glow: 255 59 48; }
+.lens-b { --off: #0d1f47; --on: var(--blue); --glow: 47 124 255; }
+.lens-mid { --off: #262a31; --on: #dfe7f5; --glow: 200 215 255; }
+
+/* Two flashes a second in all: left, then right. */
+.lightbar[data-on="true"] .lens-a { animation: flash 1s linear infinite; }
+.lightbar[data-on="true"] .lens-b { animation: flash 1s linear -0.5s infinite; }
+
+.lightbar[data-on="true"] .lens-mid {
+  background: var(--on);
+  opacity: 0.55;
+}
+
+@keyframes flash {
+  0%, 38% {
+    background: var(--on);
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.2), 0 0 22px 5px rgb(var(--glow) / 0.6), 0 -10px 34px 6px rgb(var(--glow) / 0.28);
+  }
+  46%, 100% {
+    background: var(--off);
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.55), inset 0 7px 8px -6px rgb(255 255 255 / 0.2);
+  }
 }
 
 /* ---- control head ------------------------------------------------------ */
@@ -146,7 +243,7 @@ main {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 24px 40px -28px rgb(0 0 0 / 0.55);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 30px 60px -30px #000;
 }
 
 .head :focus-visible {
@@ -159,6 +256,48 @@ main {
   border-radius: 8px;
   overflow: hidden;
   color: var(--display-ink);
+  box-shadow: inset 0 2px 10px rgb(0 0 0 / 0.6), 0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+.road {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 18px 12px;
+  font: 400 10px/1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--display-muted);
+}
+
+.road-line {
+  position: relative;
+  height: 2px;
+  background: var(--display-grid);
+}
+
+/* The listener stands at the middle of the road. */
+.road-line::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -5px;
+  width: 1px;
+  height: 12px;
+  background: var(--display-muted);
+}
+
+.road-line i {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 50%;
+  background: var(--lamp);
+  box-shadow: 0 0 10px 1px rgb(255 174 26 / 0.7);
 }
 
 .display-top {
@@ -317,7 +456,102 @@ main {
 .zones {
   display: grid;
   grid-template-columns: 1fr 1fr 1.15fr;
-  gap: 18px;
+  grid-template-areas:
+    "alert alert inputs"
+    "tones hold inputs";
+  gap: 16px 18px;
+}
+
+.zone-alert { grid-area: alert; }
+.zone-tones { grid-area: tones; }
+.zone-hold { grid-area: hold; }
+.zone-inputs { grid-area: inputs; }
+
+/* ---- alert slide switch ------------------------------------------------- */
+
+.slide {
+  --slot: 30px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding-bottom: calc(var(--slot) + 8px);
+  clear: both;
+}
+
+/* The slot the knob runs in. */
+.slide::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--slot);
+  border-radius: 6px;
+  background: #0a0c0f;
+  border: 1px solid #000;
+  box-shadow: inset 0 2px 6px #000, 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+.slide label {
+  position: relative;
+  cursor: pointer;
+}
+
+/* Each stop is clickable from its caption down through the slot. */
+.slide input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: calc(100% + var(--slot) + 8px);
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.detent {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 4px 0 9px;
+  border-left: 1px solid var(--head-edge);
+  color: var(--head-muted);
+  font: 400 11px/1.3 var(--font-mono);
+}
+
+.detent b {
+  font: 600 27px/1 var(--font-display);
+  color: var(--head-ink);
+}
+
+.slide input:checked + .detent {
+  border-left-color: var(--lamp);
+  color: var(--head-ink);
+}
+
+.slide input:checked + .detent b {
+  color: var(--lamp);
+}
+
+.slide input:focus-visible + .detent {
+  outline: 2px solid var(--lamp);
+  outline-offset: 2px;
+}
+
+.slide-knob {
+  position: absolute;
+  left: 3px;
+  bottom: 3px;
+  width: calc(25% - 6px);
+  height: calc(var(--slot) - 6px);
+  border-radius: 4px;
+  background:
+    repeating-linear-gradient(90deg, rgb(0 0 0 / 0.5) 0 2px, transparent 2px 7px) center / 44px 12px no-repeat,
+    linear-gradient(#59616d, #2f353e);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 2px 5px #000;
+  transform: translateX(calc(var(--level, 0) * (100% + 6px)));
+  transition: transform 170ms cubic-bezier(0.3, 0.8, 0.3, 1);
+  pointer-events: none;
 }
 
 .zone {
@@ -442,6 +676,7 @@ main {
 
 .key[aria-pressed="true"] .key-legend {
   color: #ffe2ad;
+  text-shadow: 0 0 14px rgb(255 174 26 / 0.45);
 }
 
 .key[aria-pressed="true"] .glyph path {
@@ -631,31 +866,37 @@ main {
 /* ---- outputs ----------------------------------------------------------- */
 
 .outputs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 26px;
-  padding-top: 14px;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.15fr;
+  gap: 16px 18px;
+  align-items: start;
+  padding-top: 16px;
   border-top: 1px solid var(--head-edge);
 }
 
-.volume {
+.out-group {
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) 4.5ch;
   align-items: center;
   gap: 10px;
-  flex: 1 1 260px;
   font-size: 15px;
 }
 
-.volume input {
-  flex: 1;
-  min-width: 120px;
+.slider input {
+  width: 100%;
+  min-width: 0;
   accent-color: var(--trace-1);
 }
 
-.volume output {
+.slider output {
   font: 400 13px/1 var(--font-mono);
-  min-width: 4ch;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -668,15 +909,47 @@ main {
   padding-top: 0;
 }
 
+.out-pass .segmented {
+  margin-top: 0;
+}
+
+.out-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .head .plain-button kbd {
   font: 400 10px/1 var(--font-mono);
   color: var(--head-muted);
   margin-left: 6px;
 }
 
+.plate {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px 24px;
+}
+
 .caution {
   font-size: 13px;
   color: var(--head-muted);
+}
+
+/* Like the rating plate on the back of the unit. */
+.rating {
+  font: 400 11px/1.4 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--head-muted);
+  white-space: nowrap;
+}
+
+.rating span {
+  color: var(--head-edge);
+  margin: 0 0.3em;
 }
 
 /* ---- bench: lab and side panels ---------------------------------------- */
@@ -864,6 +1137,26 @@ select {
   border-color: var(--accent-ink);
 }
 
+.action-quiet {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--muted);
+}
+
+.action-head {
+  font-size: 14px;
+  padding: 9px 14px;
+  background: transparent;
+  color: var(--lamp);
+  border-color: var(--trace-1);
+}
+
+.action-head.is-down {
+  color: #14100a;
+  background: var(--lamp);
+  border-color: var(--lamp);
+}
+
 .panel .plain-button {
   align-self: flex-start;
   font: 500 14px/1 var(--font-body);
@@ -1005,7 +1298,7 @@ select {
 
 .notes-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 24px;
 }
 
@@ -1023,6 +1316,10 @@ select {
 }
 
 .footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 24px;
   border-top: 1px solid var(--line);
   padding-top: 14px;
   color: var(--muted);
@@ -1031,12 +1328,26 @@ select {
 
 /* ---- smaller screens --------------------------------------------------- */
 
+@media (max-width: 1040px) {
+  .notes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 940px) {
   .zones {
     grid-template-columns: 1fr 1fr;
+    grid-template-areas:
+      "alert alert"
+      "tones hold"
+      "inputs inputs";
   }
 
-  .zone-inputs {
+  .outputs {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .out-pass {
     grid-column: 1 / -1;
   }
 
@@ -1060,6 +1371,39 @@ select {
   }
 
   .zones {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "alert" "tones" "hold" "inputs";
+  }
+
+  .outputs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .eyebrow {
+    font-size: 10px;
+    letter-spacing: 0.08em;
+  }
+
+  .lightbar {
+    gap: 3px;
+    padding: 5px 6px 4px;
+  }
+
+  .lens {
+    height: 12px;
+  }
+
+  .detent {
+    flex-direction: column;
+    gap: 2px;
+    padding-left: 7px;
+  }
+
+  .slide {
+    padding-bottom: calc(var(--slot) + 10px);
+  }
+
+  .notes-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1090,8 +1434,23 @@ select {
 @media (prefers-reduced-motion: reduce) {
   .key,
   .track,
-  .track::after {
+  .track::after,
+  .slide-knob {
     transition: none;
+  }
+
+  /* Lights on without flashing: every lens lit, the wash held still. */
+  .lightbar[data-on="true"] .lens-a,
+  .lightbar[data-on="true"] .lens-b {
+    animation: none;
+    background: var(--on);
+    opacity: 0.8;
+  }
+
+  body[data-lights="on"]::before,
+  body[data-lights="on"]::after {
+    animation: none;
+    opacity: 0.5;
   }
 
   .key[data-state="standby"] .lamp,

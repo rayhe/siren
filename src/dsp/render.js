@@ -5,20 +5,33 @@
 
 import { SirenCore } from './core.js';
 import { cyclePeriod, toneFreq } from './tones.js';
+import { passOptions } from './passby.js';
 
 const PEAK = 0.89; // -1 dBFS
 
-function normalize(samples, peak = PEAK) {
+// Scale all `channels` by one gain so the loudest sample sits at `peak`.
+function normalize(channels, peak = PEAK) {
   let max = 0;
-  for (let i = 0; i < samples.length; i++) {
-    const a = Math.abs(samples[i]);
-    if (a > max) max = a;
+  for (const samples of channels) {
+    for (let i = 0; i < samples.length; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > max) max = a;
+    }
   }
   if (max > 0) {
     const g = peak / max;
-    for (let i = 0; i < samples.length; i++) samples[i] *= g;
+    for (const samples of channels) {
+      for (let i = 0; i < samples.length; i++) samples[i] *= g;
+    }
   }
-  return samples;
+}
+
+function newCore(sampleRate, { speaker = true, low = false, drive, echo = false } = {}) {
+  const core = new SirenCore(sampleRate);
+  core.apply({ volume: 1, speaker, split: false, dual: false, low, echo });
+  if (drive !== undefined) core.apply({ drive });
+  core.volumeNow = 1;
+  return core;
 }
 
 function fadeEdges(samples, sampleRate, ms = 5) {
@@ -43,6 +56,9 @@ function fadeEdges(samples, sampleRate, ms = 5) {
  * The air horn is rendered as a blast of `seconds`, and the manual tone as a
  * press of `holdSeconds` followed by its full coast-down.
  *
+ * Options: sampleRate, cycles, minSeconds, seconds, holdSeconds, and the sound
+ * switches of SirenCore: speaker (default true), low, drive, echo.
+ *
  * @returns {{ samples: Float32Array, sampleRate: number, loop: boolean, seconds: number }}
  */
 export function renderTone(tone, options = {}) {
@@ -52,12 +68,9 @@ export function renderTone(tone, options = {}) {
     minSeconds = 2,
     seconds = 1.5,
     holdSeconds = 3,
-    speaker = true,
   } = options;
 
-  const core = new SirenCore(sampleRate);
-  core.apply({ volume: 1, speaker, split: false, dual: false });
-  core.volumeNow = 1;
+  const core = newCore(sampleRate, options);
   const period = cyclePeriod(tone);
 
   if (period) {
@@ -85,7 +98,8 @@ export function renderTone(tone, options = {}) {
     core.apply({ base: [exact, null] });
     core.process(warm, unused, cycleFrames);
     core.process(samples, unused, total);
-    return { samples: normalize(samples), sampleRate, loop: true, seconds: total / sampleRate };
+    normalize([samples]);
+    return { samples, sampleRate, loop: true, seconds: total / sampleRate };
   }
 
   if (tone.kind === 'manual') {
@@ -97,10 +111,9 @@ export function renderTone(tone, options = {}) {
     core.process(samples, unused, hold);
     core.apply({ manual: { tone, held: false } });
     core.process(samples.subarray(hold), unused, tail);
-    return {
-      samples: fadeEdges(normalize(samples), sampleRate),
-      sampleRate, loop: false, seconds: samples.length / sampleRate,
-    };
+    normalize([samples]);
+    fadeEdges(samples, sampleRate);
+    return { samples, sampleRate, loop: false, seconds: samples.length / sampleRate };
   }
 
   const total = Math.round(seconds * sampleRate);
@@ -111,10 +124,39 @@ export function renderTone(tone, options = {}) {
   core.process(samples, unused, total);
   core.apply({ override: null });
   core.process(samples.subarray(total), unused, tail);
-  return {
-    samples: fadeEdges(normalize(samples), sampleRate),
-    sampleRate, loop: false, seconds: samples.length / sampleRate,
-  };
+  normalize([samples]);
+  fadeEdges(samples, sampleRate);
+  return { samples, sampleRate, loop: false, seconds: samples.length / sampleRate };
+}
+
+/**
+ * Render a drive-by in stereo: the tone approaches from the left, passes the
+ * listener at the midpoint and recedes to the right, with Doppler shift and
+ * distance fall-off.
+ *
+ * Options: sampleRate; speed (m/s), distance (m) and seconds for the pass (see
+ * passby.js); speaker, low, drive, echo as in renderTone().
+ *
+ * @returns {{ left: Float32Array, right: Float32Array, sampleRate: number, seconds: number }}
+ */
+export function renderPassBy(tone, options = {}) {
+  const { sampleRate = 48000 } = options;
+  const pass = passOptions(options);
+  const total = Math.round(pass.seconds * sampleRate);
+  const left = new Float32Array(total);
+  const right = new Float32Array(total);
+
+  const core = newCore(sampleRate, options);
+  if (tone.kind === 'manual') core.apply({ manual: { tone, held: true } });
+  else if (cyclePeriod(tone) && tone.kind !== 'chirp') core.apply({ base: [tone, null] });
+  else core.apply({ override: tone });
+  core.apply({ pass });
+  core.process(left, right, total);
+
+  normalize([left, right]);
+  fadeEdges(left, sampleRate, 30);
+  fadeEdges(right, sampleRate, 30);
+  return { left, right, sampleRate, seconds: total / sampleRate };
 }
 
 /**

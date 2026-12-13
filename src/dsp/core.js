@@ -2,6 +2,7 @@
  * SirenCore: the whole audio path in plain JavaScript.
  *
  *   two amplifier channels -> PA/radio injection -> two speaker models -> mix
+ *     -> low-frequency voice -> drive-by (Doppler, distance, pan) -> street echo
  *
  * It has no dependency on the Web Audio API, so the same code runs inside the
  * AudioWorklet, in the ScriptProcessor fallback, in the offline WAV renderer
@@ -9,13 +10,18 @@
  */
 
 import { Channel } from './channel.js';
-import { Speaker, VoiceBand } from './speaker.js';
+import { Speaker, VoiceBand, Woofer, DEFAULT_DRIVE } from './speaker.js';
+import { Echo } from './echo.js';
+import { passBy, passOptions } from './passby.js';
 
 /** Telemetry is sampled once per block of this many frames. */
 export const BLOCK = 128;
 
 const RAW_LEVEL = 0.45; // level of the unfiltered square when the speaker model is off
 const MAX_TELEMETRY = 4096;
+const PAN_WIDTH = 0.85; // how far a drive-by swings between the two ears
+const PASS_ATTACK = 0.25; // per block: how fast level and pan follow a drive-by
+const PASS_RELEASE = 0.03; // per block: how gently they return afterwards
 
 export class SirenCore {
   constructor(sampleRate) {
@@ -23,7 +29,9 @@ export class SirenCore {
     this.channels = [new Channel(sampleRate), new Channel(sampleRate)];
     this.speakers = [new Speaker(sampleRate), new Speaker(sampleRate)];
     this.voice = new VoiceBand(sampleRate);
-    this.scratch = [new Float32Array(BLOCK), new Float32Array(BLOCK)];
+    this.woofer = new Woofer(sampleRate);
+    this.echo = new Echo(sampleRate);
+    this.scratch = [new Float32Array(BLOCK), new Float32Array(BLOCK), new Float32Array(BLOCK)];
 
     this.dual = false;
     this.aux = 'none'; // 'none' | 'pa' | 'rrb'
@@ -36,6 +44,15 @@ export class SirenCore {
     this.volumeNow = 0.1;
     this.secondaryMix = 0;
     this.smooth = 1 - Math.exp(-1 / (0.006 * sampleRate));
+
+    this.low = false;
+    this.drive = DEFAULT_DRIVE;
+    this.echoOn = false;
+    this.echoMix = 0;
+    this.pass = null; // drive-by in progress: { speed, distance, seconds, n, total }
+    this.passPitch = 1;
+    this.passGain = 1;
+    this.passPan = 0;
 
     /** Set true to collect per-block pitch telemetry for a display. */
     this.telemetry = false;
@@ -59,6 +76,10 @@ export class SirenCore {
    *   dual:     boolean                 second amplifier fitted
    *   volume:   0..1 linear gain        speaker: boolean   split: boolean
    *   auxGain:  linear gain for the microphone / radio input
+   *   low:      boolean                 add the low-frequency voice
+   *   drive:    0..1                    how hard the speaker is pushed
+   *   echo:     boolean                 street reflections
+   *   pass:     { speed, distance, seconds } | null   start or cancel a drive-by
    */
   apply(state) {
     const [primary, secondary] = this.channels;
@@ -79,6 +100,32 @@ export class SirenCore {
     if ('speaker' in state) this.speakerOn = !!state.speaker;
     if ('split' in state) this.split = !!state.split;
     if ('auxGain' in state) this.auxGain = Math.min(8, Math.max(0, +state.auxGain || 0));
+    if ('low' in state) {
+      this.low = !!state.low;
+      primary.low = this.low;
+    }
+    if ('drive' in state) {
+      for (const speaker of this.speakers) speaker.setDrive(state.drive);
+      this.drive = this.speakers[0].drive;
+    }
+    if ('echo' in state) {
+      const on = !!state.echo;
+      if (on && !this.echoOn && this.echoMix < 1e-4) this.echo.clear();
+      this.echoOn = on;
+    }
+    if ('pass' in state) {
+      if (state.pass) {
+        const options = passOptions(state.pass);
+        this.pass = { ...options, n: 0, total: Math.round(options.seconds * this.sampleRate) };
+      } else {
+        this.pass = null;
+      }
+    }
+  }
+
+  /** Progress of the drive-by, 0..1, or -1 when none is running. */
+  get passProgress() {
+    return this.pass ? this.pass.n / this.pass.total : -1;
   }
 
   /**
@@ -92,8 +139,9 @@ export class SirenCore {
   process(outL, outR, n, mic = null, radio = null) {
     const [primary, secondary] = this.channels;
     const [spk0, spk1] = this.speakers;
-    const [buf0, buf1] = this.scratch;
+    const [buf0, buf1, bufLow] = this.scratch;
     const smooth = this.smooth;
+    const sr = this.sampleRate;
 
     for (let start = 0; start < n; start += BLOCK) {
       const m = Math.min(BLOCK, n - start);
@@ -105,7 +153,35 @@ export class SirenCore {
       const special = auxOn || primary.override !== null || primary.manualActive;
       primary.muted = auxOn;
       secondary.muted = special;
-      primary.process(buf0, 0, m);
+
+      // Drive-by: where the vehicle is over this block. The pitch is exact;
+      // level and pan are eased so starting and ending cannot thump.
+      const gainFrom = this.passGain;
+      const panFrom = this.passPan;
+      if (this.pass) {
+        const pass = this.pass;
+        const end = passBy((pass.n + m) / sr, pass);
+        this.passPitch = passBy((pass.n + m / 2) / sr, pass).pitch;
+        this.passGain += (end.gain - this.passGain) * PASS_ATTACK;
+        this.passPan += (end.pan - this.passPan) * PASS_ATTACK;
+        pass.n += m;
+        if (pass.n >= pass.total) this.pass = null;
+      } else if (this.passGain !== 1 || this.passPan !== 0 || this.passPitch !== 1) {
+        this.passPitch += (1 - this.passPitch) * PASS_RELEASE;
+        this.passGain += (1 - this.passGain) * PASS_RELEASE;
+        this.passPan += (0 - this.passPan) * PASS_RELEASE;
+        if (Math.abs(this.passGain - 1) < 1e-4 && Math.abs(this.passPan) < 1e-4 && Math.abs(this.passPitch - 1) < 1e-5) {
+          this.passPitch = 1;
+          this.passGain = 1;
+          this.passPan = 0;
+        }
+      }
+      const passing = gainFrom !== 1 || panFrom !== 0 || this.passGain !== 1 || this.passPan !== 0;
+      primary.pitch = this.passPitch;
+      secondary.pitch = this.passPitch;
+
+      const lowLive = this.low || primary.gainLow > 1e-5;
+      primary.process(buf0, 0, m, lowLive ? bufLow : null);
       secondary.process(buf1, 0, m);
 
       const input = this.auxSource === 'rrb' ? radio : mic;
@@ -141,6 +217,32 @@ export class SirenCore {
           l = (p + s) * (1 - 0.35 * x2);
           r = l;
         }
+
+        if (lowLive) {
+          // The woofers sit in the middle; the horn gives way a little so the
+          // sum stays under the ceiling.
+          const duck = 1 / (1 + 0.5 * primary.gainLow);
+          const w = this.woofer.process(bufLow[i]);
+          l = (l + w) * duck;
+          r = (r + w) * duck;
+        }
+
+        if (passing) {
+          const k = (i + 1) / m;
+          const g = gainFrom + (this.passGain - gainFrom) * k;
+          const pan = PAN_WIDTH * (panFrom + (this.passPan - panFrom) * k);
+          l *= g * Math.sqrt(1 - pan);
+          r *= g * Math.sqrt(1 + pan);
+        }
+
+        this.echoMix += ((this.echoOn ? 1 : 0) - this.echoMix) * smooth;
+        if (this.echoMix > 1e-4) {
+          this.echo.process(0.5 * (l + r));
+          const dry = 1 - 0.2 * this.echoMix;
+          l = (l + this.echoMix * this.echo.left) * dry;
+          r = (r + this.echoMix * this.echo.right) * dry;
+        }
+
         l *= this.volumeNow;
         r *= this.volumeNow;
         outL[start + i] = l > 1 ? 1 : l < -1 ? -1 : l;
@@ -161,6 +263,8 @@ export class SirenCore {
       source: [primary.audible ? primary.source : null, secondary.audible ? secondary.source : null],
       tone: [primary.audible ? primary.toneId : null, secondary.audible ? secondary.toneId : null],
       aux: this.auxLevel > 0.01 ? this.auxSource : 'none',
+      pitch: this.passPitch,
+      pass: this.passProgress,
     };
   }
 

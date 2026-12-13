@@ -1,12 +1,29 @@
 {
-  "name": "siren",
-  "version": "0.1.0",
-  "description": "An open-source web siren: synthesized emergency-vehicle siren tones and control-head logic in the browser.",
+  "name": "siren-web-z3s",
+  "version": "2.0.0",
+  "description": "Open-source web model of the Code 3 Z3S siren: ten measured tones synthesized live, with real control-head logic",
+  "keywords": [
+    "siren",
+    "web-audio",
+    "audio-worklet",
+    "procedural-audio",
+    "z3s",
+    "emergency-vehicle"
+  ],
   "type": "module",
   "license": "MIT",
-  "private": true,
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./controller": "./src/controller.js",
+    "./engine": "./src/engine.js",
+    "./core": "./src/dsp/core.js",
+    "./tones": "./src/dsp/tones.js",
+    "./render": "./src/dsp/render.js"
+  },
   "scripts": {
     "start": "node scripts/serve.mjs",
+    "serve": "node scripts/serve.mjs",
     "test": "node --test"
   },
   "engines": {

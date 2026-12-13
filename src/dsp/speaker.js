@@ -65,6 +65,11 @@ export class Biquad {
 /** Output never exceeds this, whatever goes in. */
 export const SPEAKER_CEILING = 0.8;
 
+/** Default position of the drive control (0..1). */
+export const DEFAULT_DRIVE = 0.25;
+
+const BASE_GAIN = 0.55; // gain into the saturator at the default drive
+
 export class Speaker {
   constructor(sampleRate) {
     this.sampleRate = sampleRate;
@@ -76,6 +81,20 @@ export class Speaker {
       new Biquad().lowpass(sampleRate, 5200, 0.8),
       new Biquad().lowpass(sampleRate, 7000, 0.7),
     ];
+    this.setDrive(DEFAULT_DRIVE);
+  }
+
+  /**
+   * How hard the amplifier pushes the driver, 0..1. Low settings stay nearly
+   * clean; high settings square the wave off and add edge. The output level is
+   * pulled back as the drive rises, so the control changes the tone more than
+   * the loudness.
+   */
+  setDrive(drive) {
+    const d = Math.min(1, Math.max(0, +drive || 0));
+    this.drive = d;
+    this.gain = BASE_GAIN * Math.pow(8, d - DEFAULT_DRIVE);
+    this.level = SPEAKER_CEILING * Math.min(1, Math.sqrt(BASE_GAIN / this.gain));
   }
 
   process(x) {
@@ -83,12 +102,12 @@ export class Speaker {
     const s = this.stages;
     for (let i = 0; i < s.length; i++) y = s[i].process(y);
     // The amplifier and diaphragm saturate gently instead of clipping hard.
-    return SPEAKER_CEILING * Math.tanh(0.55 * y);
+    return this.level * Math.tanh(this.gain * y);
   }
 
   /** Small-signal magnitude response at `f` Hz (linear gain). */
   response(f) {
-    let g = SPEAKER_CEILING * 0.55;
+    let g = this.level * this.gain;
     for (const stage of this.stages) g *= stage.response(this.sampleRate, f);
     return g;
   }
@@ -104,5 +123,21 @@ export class VoiceBand {
   process(x) {
     const y = this.lp.process(this.hp.process(x));
     return Math.tanh(3 * y);
+  }
+}
+
+/**
+ * The path for the low-frequency voice. Low-frequency siren add-ons drive
+ * woofers, not the horn, so this voice skips the horn model: it is only
+ * rounded off and limited.
+ */
+export class Woofer {
+  constructor(sampleRate) {
+    this.hp = new Biquad().highpass(sampleRate, 70, 0.7);
+    this.lp = new Biquad().lowpass(sampleRate, 1100, 0.7);
+  }
+
+  process(x) {
+    return 0.5 * Math.tanh(1.2 * this.lp.process(this.hp.process(x)));
   }
 }
