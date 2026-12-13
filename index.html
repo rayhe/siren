@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Open-source procedural web siren modeled on the Code 3 Z3S tone set. No samples.">
+  <title>Siren — Web Z3S</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">OPEN SOURCE · PROCEDURAL WEB AUDIO · NO SAMPLES</p>
+        <h1>SIREN<span>WEB Z3S</span></h1>
+        <p class="lede">A browser control head and siren generator modeled on the Code 3 Z3S tone set: Wail, Yelp, Hyper-Yelp, Hi-Lo, Hyper-Lo, Manual Wail, and Air Horn.</p>
+      </div>
+      <div class="status-card" aria-live="polite">
+        <span class="status-dot" id="statusDot"></span>
+        <div>
+          <strong id="statusTone">Standby</strong>
+          <small id="statusDetail">Press a tone. Sound starts only after your click.</small>
+        </div>
+        <output id="frequencyReadout">0 Hz</output>
+      </div>
+    </header>
+
+    <section class="console" aria-label="Siren control head">
+      <div class="console-top">
+        <div class="brand-block">
+          <span class="brand-mark">///</span>
+          <div><strong>SIREN</strong><small>Matrix-style web control head</small></div>
+        </div>
+        <div class="lightbar" aria-hidden="true">
+          <span class="lamp red"></span><span class="lamp red delay"></span>
+          <span class="lamp amber"></span>
+          <span class="lamp blue delay"></span><span class="lamp blue"></span>
+        </div>
+        <button class="park-kill" id="parkKill" type="button">PARK KILL</button>
+      </div>
+
+      <div class="console-grid">
+        <div class="slide-panel">
+          <h2>Alert level</h2>
+          <div class="slide-switch" role="group" aria-label="Alert level">
+            <button type="button" data-level="0" class="active">0<small>Off</small></button>
+            <button type="button" data-level="1">1<small>Lights</small></button>
+            <button type="button" data-level="2">2<small>Wail</small></button>
+            <button type="button" data-level="3">3<small>Yelp</small></button>
+          </div>
+          <p>Slide 2 starts Wail. Slide 3 starts Yelp. Slide 0 or Park Kill stops everything.</p>
+          <button class="horn-ring" id="hornRing" type="button">
+            <span>HORN RING</span><small>Tap to cycle tone · hold for air horn</small>
+          </button>
+        </div>
+
+        <div class="primary-panel">
+          <h2>Primary tones</h2>
+          <div class="primary-buttons">
+            <button type="button" class="tone-button large" data-tone="wail"><span>WAIL</span><small>650–1600 Hz · 12/min</small><kbd>1</kbd></button>
+            <button type="button" class="tone-button large" data-tone="yelp"><span>YELP</span><small>650–1600 Hz · 194/min</small><kbd>2</kbd></button>
+            <button type="button" class="tone-button" data-tone="hyperYelp1"><span>HYPER-YELP 1</span><small>390/min</small><kbd>3</kbd></button>
+            <button type="button" class="tone-button" data-tone="hiLo1"><span>ALT TONE</span><small>Hi-Lo 1 · 48/min</small><kbd>4</kbd></button>
+            <button type="button" class="tone-button momentary" data-tone="manualWail"><span>MANUAL</span><small>Hold to wind up</small><kbd>M</kbd></button>
+            <button type="button" class="tone-button momentary horn" data-tone="airHorn"><span>AIR HORN</span><small>Hold · 750 Hz</small><kbd>H</kbd></button>
+          </div>
+        </div>
+
+        <div class="aux-panel">
+          <h2>Aux outputs</h2>
+          <div class="aux-grid">
+            <button type="button" data-aux="1">1</button><button type="button" data-aux="2">2</button>
+            <button type="button" data-aux="3">3</button><button type="button" data-aux="4">4</button>
+            <button type="button" data-aux="5">5</button><button type="button" data-aux="6">6</button>
+            <button type="button" data-aux="7">7</button><button type="button" data-aux="8">8</button>
+          </div>
+          <div class="direction" aria-hidden="true"><span>◀</span><span>◀ ▶</span><span>▶</span></div>
+          <p>Aux buttons drive the light pattern only. They make no sound.</p>
+        </div>
+      </div>
+
+      <canvas id="scope" width="1200" height="190" aria-label="Live siren waveform"></canvas>
+    </section>
+
+    <section class="lower-grid">
+      <article class="card">
+        <div class="card-heading"><h2>Complete tone library</h2><span>10 tones</span></div>
+        <div id="toneLibrary" class="tone-library"></div>
+      </article>
+
+      <article class="card controls-card">
+        <div class="card-heading"><h2>Amplifier & speaker</h2><span>100 W, simulated</span></div>
+
+        <label class="range-row"><span>Volume <output id="volumeOut">35%</output></span>
+          <input id="volume" type="range" min="0" max="100" value="35">
+        </label>
+        <label class="range-row"><span>Speaker drive <output id="driveOut">35%</output></span>
+          <input id="drive" type="range" min="0" max="100" value="35">
+        </label>
+        <label class="range-row"><span>Doppler / pitch <output id="dopplerOut">1.00×</output></span>
+          <input id="doppler" type="range" min="82" max="118" value="100">
+        </label>
+
+        <div class="toggle-grid">
+          <label><input id="speakerSim" type="checkbox" checked><span>Speaker simulation</span></label>
+          <label><input id="dualTone" type="checkbox"><span>Dual tone / second amp</span></label>
+          <label><input id="banshee" type="checkbox"><span>Banshee half-frequency</span></label>
+        </div>
+
+        <div class="action-row">
+          <button id="passBy" type="button">▶ Pass-by demo</button>
+          <button id="exportWav" type="button">Export selected tone WAV</button>
+          <button id="stopAll" type="button" class="danger">Stop</button>
+        </div>
+        <p class="fine-print">Export renders eight seconds procedurally in your browser. Nothing is uploaded.</p>
+      </article>
+    </section>
+
+    <section class="notes">
+      <article>
+        <h2>How it works</h2>
+        <p>Every tone is synthesized live with oscillators, harmonic waveshaping, a simulated 100-watt horn speaker, compression, and a short generated room impulse. There are no Code 3 recordings in this repository.</p>
+      </article>
+      <article>
+        <h2>Agent-ready</h2>
+        <p>The same engine is a small JavaScript library. An agent can call <code>siren.start('yelp')</code>, switch tones, hold Manual, or render a WAV without touching the UI.</p>
+      </article>
+      <article>
+        <h2>Use it responsibly</h2>
+        <p>This is a simulator for education, film, games, and bench testing. Do not use it to impersonate an emergency vehicle or clear traffic. Keep headphone volume low.</p>
+      </article>
+    </section>
+
+    <footer>
+      <span>Unofficial open-source simulator. Not affiliated with or endorsed by Code 3.</span>
+      <a href="https://github.com/rayhe/siren">github.com/rayhe/siren</a>
+    </footer>
+  </main>
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>
